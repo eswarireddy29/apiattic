@@ -1,0 +1,264 @@
+# APIAttic — Project Record
+
+**Last updated:** 2026-12-01
+**Status:** Task 1 and Task 1.5 complete. Next: Task 2.
+**Repo:** https://github.com/eswarireddy29/apiattic
+
+> **To continue this project in a new chat:** paste this entire file, then add
+> one line — "Resume at Task N."
+
+---
+
+## WHO I AM
+
+- Final-year Integrated M.Tech Software Engineering student, 2027 batch.
+- Target: Software Engineer (fresher) roles. This project is portfolio and
+  interview material, not a college submission.
+- Complete beginner in this stack: Python, FastAPI, REST APIs, JSON, middleware,
+  SDK design, PostgreSQL, SQL, OpenAPI, React, Vite, GitHub Actions, CI/CD,
+  Count-Min Sketch, HyperLogLog.
+- Previous project: StreamGuard (real-time fraud detection), completed.
+
+---
+
+## HOW I WANT YOU TO WORK WITH ME
+
+- **One task at a time.** Do not explain the next task until the current one is
+  verified. But give **all sub-steps of the current task in one reply.**
+- Every sub-step: where to run it, the exact command or code, expected output,
+  how to verify.
+- Keep code in its own clean blocks, separate from the steps, so I can
+  copy-paste cleanly. Keep prose minimal.
+- Explain every new term: what it is, why this project needs it, how it works.
+- Never say vague things like "configure the environment" or "set up the API".
+- On an error: ask for the full message, explain the cause, give the exact fix,
+  verify before moving on.
+- Never claim an unimplemented feature works. Never invent test results or
+  performance numbers — they must come from real runs on my machine.
+- If a proposed feature is unnecessary, say so and recommend better.
+- **Zero cost.** No paid tools, APIs, hosting or services at any step. Free
+  tiers only, no card.
+- At the end of every task: write the entry into this file, commit, push.
+
+---
+
+## MY COMPUTER (verified 2026-12-01)
+
+| Item | Value |
+|---|---|
+| Machine | Dell Vostro 3420 |
+| CPU / RAM | 12th Gen Intel i5-1235U, 8 GB, integrated graphics, no GPU |
+| OS | Windows 11 Home, PowerShell, VS Code 1.143.1 |
+| Python | 3.10.8 |
+| Node / npm | v24.16.0 / 11.13.0 |
+| Git | 2.54.0 |
+| Project path | `C:\Users\eshur\apiattic` |
+| Not installed yet | PostgreSQL, Docker (arrive at Task 10) |
+
+---
+
+## THE PROJECT
+
+**APIAttic — field-level REST API usage monitoring and safe-deprecation
+recommendations.**
+
+APIAttic watches a live REST API's real traffic, records which JSON fields and
+endpoints are actually exercised and by which consumers, and answers one
+question with evidence: *is it safe to remove this?*
+
+**The problem:** teams cannot safely delete anything from a REST API because
+nobody knows what is still being consumed. So dead fields stay forever, payloads
+bloat, and removals break unknown clients.
+
+**Why it is not a copy of something existing:** Apollo GraphOS and WunderGraph
+Cosmo sell field-level usage analytics for **GraphQL** only, as commercial
+managed services. APM tools give endpoint-level metrics, not field-level. No
+free, self-hostable equivalent exists for plain REST + OpenAPI.
+
+### ACCURACY RULES — these govern every design decision
+
+1. **Exposure is not consumption.** A server-side SDK proves a field was
+   *included in a response*, not that the client *read* it. Signals are stored
+   with their type:
+   - `request` (query params, request-body fields, `fields=` selections) —
+     strong evidence of consumer intent
+   - `response` (field present in what we sent) — weak; exposure only
+   - `client` (optional future client-side hook) — strong, needs cooperation
+2. **Zero observations never prove a field is unused.** Every verdict carries
+   its monitoring coverage and the smallest usage level it can rule out, using
+   `(1 - p)^k` where `p` is the sampling rate and `k` the true usage count.
+3. **Monitoring must never break the observed API.** The SDK fails open: on
+   collector failure it retries once, then drops the batch.
+4. **Never store field values** — only field paths and counts.
+5. **CI checks are configurable** — fail or warn, thresholds set by the user.
+
+---
+
+## STACK
+
+| Layer | Choice | Why |
+|---|---|---|
+| SDK + services | Python 3.10, FastAPI | Async ingest, auto OpenAPI docs, already installed |
+| HTTP client | httpx | Used by the SDK flusher and the traffic simulator |
+| Database | PostgreSQL | Time-bucketed usage, real indexing and query-tuning work |
+| Migrations | SQLAlchemy + Alembic | Versioned schema, industry standard |
+| Frontend | React + Vite | Real component work; Vite is fast on 8 GB |
+| CI | GitHub Actions | Free on public repos; the CI gate is the project's differentiator |
+| Testing | pytest, Schemathesis | Unit, integration and property-based API testing |
+| Hosting | Neon + Render/HF Spaces + Vercel | Free tiers, no card |
+
+---
+
+## ARCHITECTURE
+
+**Observation flow:** Your API + APIAttic SDK → Collector service → PostgreSQL →
+Verdict engine → Dashboard and CI gate.
+
+| # | Component | Responsibility |
+|---|---|---|
+| 1 | SDK (in-process) | Sample requests/responses, convert JSON to field paths, aggregate locally, flush async, never block |
+| 2 | Collector (FastAPI) | Authenticate project, validate, deduplicate batches, store usage buckets |
+| 3 | PostgreSQL | Field dictionary, hourly usage buckets, daily rollups, OpenAPI specs |
+| 4 | Verdict engine | Join spec fields × usage window → verdict + evidence + confidence |
+| 5 | Consumers | React dashboard and the GitHub Actions CI gate |
+
+**Decision flow:** PR edits `openapi.yaml` → Action diffs old vs new spec →
+`POST /v1/check` → engine returns verdicts with evidence → Action comments on
+the PR and passes or fails the check.
+
+**Tables:** `project`, `api_key`, `client`, `field`, `usage_bucket`,
+`spec_version`, `spec_field`, `verdict`.
+
+**Verdicts:** `hot`, `cooling`, `single-consumer`, `dead`, `drift` (sent but not
+declared), `ghost` (declared but never sent), `insufficient-evidence`.
+
+**Repo layout:** `packages/sdk-python`, `services/collector`, `apps/demo-api`,
+`apps/dashboard`, `action`, `docs`, `tests`, `benchmarks`.
+
+---
+
+## TASK LIST
+
+✅ done · 🔄 in progress · ⬜ not started
+
+### PHASE A — FOUNDATION
+| # | Task | Status |
+|---|---|---|
+| 1 | Environment and project skeleton | ✅ |
+| 1.5 | Project record and continuity | ✅ |
+| 2 | Python, HTTP and JSON fundamentals | ⬜ |
+
+### PHASE B — DEMO API AND SDK
+| # | Task | Status |
+|---|---|---|
+| 3 | Demo REST API with nested JSON | ⬜ |
+| 4 | Traffic simulator | ⬜ |
+| 5 | Middleware fundamentals | ⬜ |
+| 6 | Field-path extraction engine | ⬜ |
+| 7 | Consumer identity and signal types | ⬜ |
+| 8 | Sampling and local aggregation | ⬜ |
+| 9 | Batching, flush and fail-open | ⬜ |
+
+### PHASE C — STORAGE AND COLLECTOR
+| # | Task | Status |
+|---|---|---|
+| 10 | PostgreSQL install and SQL basics | ⬜ |
+| 11 | Schema design and migrations | ⬜ |
+| 12 | Collector service | ⬜ |
+| 13 | End-to-end integration | ⬜ |
+
+### PHASE D — INTELLIGENCE
+| # | Task | Status |
+|---|---|---|
+| 14 | Exact counts vs Count-Min Sketch | ⬜ |
+| 15 | HyperLogLog, only if justified | ⬜ |
+| 16 | Time buckets and rollups | ⬜ |
+| 17 | OpenAPI spec parsing | ⬜ |
+| 18 | Schema diff, drift and ghost detection | ⬜ |
+| 19 | Verdict / risk engine | ⬜ |
+
+### PHASE E — SERVING
+| # | Task | Status |
+|---|---|---|
+| 20 | Verdict and check APIs | ⬜ |
+| 21 | React dashboard | ⬜ |
+| 22 | GitHub Actions CI gate | ⬜ |
+
+### PHASE F — HARDENING AND SHIP
+| # | Task | Status |
+|---|---|---|
+| 23 | Automated testing | ⬜ |
+| 24 | Security, privacy, tenant isolation | ⬜ |
+| 25 | Performance and overhead measurement | ⬜ |
+| 26 | Deployment | ⬜ |
+| 27 | Documentation and final presentation | ⬜ |
+
+**Optional, after the core is done:** Node/Express SDK · client-side read
+tracking · GraphQL support · Slack alerts · RBAC · OpenTelemetry export.
+
+---
+
+## PROGRESS LOG
+
+### Task 1 — Environment and project skeleton ✅ 2026-12-01
+
+**Files:** `.gitignore`, `README.md`, `.env.example`, `.vscode/settings.json`,
+`tests/test_environment.py`, `requirements.txt`, 14 directories with `.gitkeep`.
+
+**Goal:** a reproducible Python environment, the monorepo structure, Git, and an
+automated test proving the environment is correct — before any project code.
+
+**Decisions:**
+- Monorepo, not separate repos — one commit can change SDK and collector
+  together, and it presents as one portfolio project.
+- Public repository — free unlimited GitHub Actions minutes, which Task 22
+  depends on.
+- Kept Python 3.10.8 rather than upgrading; every dependency supports it.
+- Environment checks written as real pytest tests, not a manual checklist, so
+  "it works" is a command anyone can run.
+- PostgreSQL and Docker deliberately deferred to Task 10.
+
+**Bugs found and fixed:**
+- `Python: Select Interpreter` returned "No matching results" — VS Code was in
+  **Restricted Mode**, which disables extensions. Fixed by trusting the folder.
+- Command still missing — the quick-open box was in file-search mode; the `>`
+  prefix was missing. Fixed by typing `>interpreter`.
+- `git push` failed with HTTP 400 — the remote URL still contained the literal
+  placeholder `<your-username>`. Fixed with `git remote set-url`.
+
+**Verified:**
+
+| Check | Result |
+|---|---|
+| `python -c "import sys; print(sys.prefix)"` | `C:\Users\eshur\apiattic\.venv` |
+| `pytest -q` | `3 passed in 0.80s` |
+| `Get-ChildItem -Recurse -Directory` | 14 directories |
+| `git log --oneline` | `792f1d chore: initialise APIAttic monorepo skeleton and environment tests` |
+| `git push -u origin main` | `branch 'main' set up to track 'origin/main'` |
+
+**Known weakness:** `requirements.txt` mixes direct and transitive dependencies
+and does not separate dev tools. Split at Task 23.
+
+**Interview talking point:** why environment assumptions are written as tests —
+a checklist rots silently, a test fails loudly in CI when a deployment image
+ships a different Python version.
+
+---
+
+### Task 1.5 — Project record and continuity ✅ 2026-12-01
+
+**Files:** `docs/PROJECT_RECORD.md`, `README.md` updated.
+
+**Goal:** one file that records the whole project — context, constraints, task
+list and a dated log of every task — so the work is reviewable later and the
+project can be resumed in a fresh chat by pasting a single file.
+
+**Decisions:**
+- One record file instead of a multi-file docs system. Same pattern used in
+  StreamGuard; keeps everything pasteable and in one place.
+- Every task entry logs decisions, bugs and verification, not just what was
+  built — the bugs and the reasoning are what interviews actually probe.
+
+**Verified:** file present in the repo, README links to it.
+
+---

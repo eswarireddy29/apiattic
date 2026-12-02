@@ -475,3 +475,62 @@ milliseconds. It also attaches an `X-Response-Time-Ms` response header.
 proved. A test deliberately makes the observer raise and asserts the endpoint
 still returns 200. Claiming "it's safe" is worthless; a test that breaks the
 thing on purpose is evidence.
+
+### Task 6 — Field-path extraction engine ✅ 2026-12-02
+
+**Files:** `packages/sdk-python/apiattic_sdk/__init__.py`, `paths.py`,
+`tests/test_paths.py`.
+
+**Goal:** turn any JSON payload into a list of field addresses, never values —
+the foundation every count and verdict in the project is built on.
+
+**Rules the engine enforces:**
+
+| Rule | Reason |
+|---|---|
+| Arrays collapse to `[*]` | `items[0].sku` … `items[499].sku` are one fact, not 500. Prevents cardinality explosion |
+| Depth cap (default 8) | Deeply nested or hostile payloads would exhaust Python's recursion limit and crash the host API |
+| Path cap (default 500) | One pathological response must not consume the host's memory |
+| Array sampling (first 10) | Items in a list are homogeneous; measuring ten of ten thousand is enough |
+| Blocked keys | A customer can forbid a key by name, and the engine does not walk inside it |
+| Truncation flags | The caller must be able to distinguish "nothing deeper existed" from "I stopped looking" |
+
+**Decisions:**
+- Results carry `depth_truncated`, `count_truncated`, `array_sampled` and
+  `blocked_count`, plus a `complete` property. Task 19 uses these to lower
+  confidence: a field that looks dead but came from a truncated extraction
+  cannot be recommended for deletion with full certainty.
+- `seen` is a set, so duplicate paths from array items deduplicate for free.
+- Flags live on a mutated result object rather than being returned up through
+  every recursion level and merged.
+- Output sorted, so the same payload always produces the same list — needed for
+  stable tests and for caching later.
+
+**Verified:**
+
+| Check | Result |
+|---|---|
+| `pytest -q` | `60 passed` (46 earlier + 14 new) |
+| Real order payload from the demo API | 26 paths, `complete: True` |
+| Legacy fields found | `legacy_discount_code`, `customer.fax`, `shipping.courier_code_old`, `items[*].legacy_catalog_id` |
+| No concrete indices | no path contains `[0]` |
+| Commit | `0707cbd` |
+
+**Known weaknesses:**
+- Dictionaries used as maps with user-defined keys (`attributes.<anything>`)
+  still explode path cardinality; only the blunt path cap protects against it.
+  A high-cardinality key detector is a candidate enhancement.
+- No caching — the same response shape is re-walked on every request. Measured
+  and addressed in Task 25 if the overhead justifies it.
+
+**Interview talking points:**
+- *Why collapse arrays?* Counting per index turns one fact into hundreds,
+  destroys the usefulness of the data and blows up storage. `items[*].sku`
+  answers "is sku used?"; `items[347].sku` answers nothing.
+- *Why return truncation flags?* Silence about what you didn't measure is how
+  false confidence gets built. The flags let a later verdict say "unused, but I
+  only saw 8 levels deep" instead of "unused, delete it".
+- *Why record `customer.fax` but never the fax number?* It is the difference
+  between a library catalogue and a photocopier. The catalogue answers the
+  business question with none of the privacy, security or compliance exposure
+  of holding the contents — which is what makes the tool installable at all.

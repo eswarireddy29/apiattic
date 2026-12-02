@@ -591,3 +591,60 @@ dead fields look like the most popular ones in the system. Separating "named by
 the consumer" from "shipped by the server" is the distinction the entire product
 rests on — and it is why the tool can state honestly that it measures exposure,
 not consumption, unless the consumer named the field.
+
+### Task 8 — Sampling and the aggregation buffer ✅ 2026-12-02
+
+**Files:** `packages/sdk-python/apiattic_sdk/buffer.py`, `tests/test_buffer.py`.
+
+**Goal:** count signals in memory instead of discarding them, while controlling
+both CPU cost (sampling) and network cost (aggregation).
+
+**Decisions:**
+- **Sampling decided per request, not per signal.** A half-sampled response
+  would report an inconsistent picture of its own shape.
+- **Novelty-biased sampling:** a field path never seen before on a route is
+  recorded regardless of the sampling decision. Measured effect at rate 0.0 over
+  200 requests: 26 signals recorded, 5,174 skipped, and all 26 distinct fields
+  still discovered. A rare, newly appearing field is exactly the one a
+  sampled-only system would wrongly report as dead.
+- **`sample_rate` stored on every row.** A count of 7 at rate 0.1 means
+  something entirely different from a count of 7 at rate 1.0; Task 19's
+  estimation needs to know which it has.
+- **Key cap with an overflow flag.** A misbehaving client sending random paths
+  must not grow the buffer until the host API runs out of memory. On overflow,
+  existing keys keep incrementing and the flag records that it happened.
+- **A single lock around each request's signals**, so concurrent requests cannot
+  interleave reads and writes of the same counter.
+- `drain()` clears inside the lock, so counts arriving mid-drain are not lost.
+- `rng` and `clock` are injectable, making sampling tests exact rather than
+  flaky.
+
+**The sampling arithmetic, recorded because every verdict depends on it:** if a
+field is truly used `k` times at sampling rate `p`, the chance of observing it
+zero times is `(1 - p)^k`. At p = 0.1: k=5 → 59%, k=10 → 35%, k=50 → 0.5%,
+k=100 → 0.003%. Zero observations therefore never mean "unused"; they mean
+"unused, or used fewer than roughly this many times".
+
+**Verified:**
+
+| Check | Result |
+|---|---|
+| `pytest -q` | `88 passed` (74 earlier + 14 new) |
+| rate=0.0, 200 requests | recorded 26, skipped 5,174, 26 distinct keys |
+| rate=0.1 | recorded 676, skipped 4,524, 26 distinct keys |
+| rate=1.0 | recorded 5,200, skipped 0, 26 distinct keys |
+| Concurrency test | 10 threads × 100 increments = exactly 1,000 |
+| Commit | `e16102f` |
+
+**Known weaknesses:**
+- Novelty-biased sampling protects newly appearing fields. A field that was
+  common and later became rare is still subject to the miss probability above.
+- First observation of every shape is always counted, so counts are biased
+  upward by at most one per shape. Immaterial at scale, documented for honesty.
+
+**Interview talking point:** why "zero observations" is not "unused", and what
+was done about it. Sampling buys affordability at the price of certainty, so the
+sampling rate is stored with every count, the miss probability is computable,
+and rare new fields bypass sampling entirely. A tool that reported "unused:
+delete" from sampled data without that arithmetic would eventually delete a
+field a paying customer depended on.

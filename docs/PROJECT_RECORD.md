@@ -376,3 +376,54 @@ consumer should still need.
 practice. A monitoring tool tested only against a clean API proves nothing —
 the legacy fields are the ground truth the deprecation engine is measured
 against.
+
+### Task 4 — Traffic simulator ✅ 2026-12-02
+
+**Files:** `apps/demo-api/simulate.py`, `tests/test_simulator.py`.
+
+**Goal:** manufacture realistic traffic so every later task has usage data to
+work against. Three simulated consumers with different habits, weighted so the
+request mix resembles a real system rather than an even spread.
+
+**Traffic mix:**
+
+| Client | Route | Weight | Behaviour |
+|---|---|---|---|
+| mobile-ios | GET /orders | 40 | sparse fieldset `fields=id,total,status` |
+| mobile-ios | GET /orders/{order_id} | 25 | full payload |
+| partner-acme | GET /orders | 15 | full payload, no fieldset |
+| partner-acme | POST /orders | 5 | creates orders |
+| admin-dashboard | GET /customers/{customer_id} | 10 | — |
+| admin-dashboard | GET /orders/{order_id} | 5 | — |
+
+**Decisions:**
+- Planning and sending are separate functions. `build_plan` returns pure data,
+  so the traffic logic is testable without a server and without network.
+- Seeded randomness (`random.Random(seed)`). An unrepeatable bug is an
+  expensive bug; the same seed must always produce the same run.
+- No simulated client ever requests a legacy field, but clients that omit the
+  `fields` parameter still receive them. This manufactures the exposed-but-never-
+  requested gap that the whole project exists to detect.
+- `X-Client-Id` header carries consumer identity — the mechanism Task 7 will
+  read to attribute field usage to a specific consumer.
+- Route templates (`/orders/{order_id}`) stored alongside concrete paths, so
+  counting groups by endpoint rather than exploding per order id.
+- `httpx.Client` reused across the run instead of one connection per request.
+
+**Verified:**
+
+| Check | Result |
+|---|---|
+| `pytest -q` | `39 passed` (30 earlier + 9 new) |
+| `python simulate.py --requests 200` | 200 requests, status 400+ count: 0 |
+| Same seed twice (`--seed 5 --requests 100`) | identical counts both runs |
+| Commit | `01b7bc3` |
+
+**Known weakness:** traffic is uniformly distributed over time with no bursts,
+no idle periods and no diurnal pattern. Sampling behaviour under bursty load is
+therefore untested until Task 25.
+
+**Interview talking point:** why the plan is built as data before anything is
+sent. It makes the traffic logic unit-testable with no network, makes runs
+reproducible by seed, and means a failed run can be replayed exactly — the same
+reason record/replay is used for debugging distributed systems.

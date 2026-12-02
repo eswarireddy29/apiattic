@@ -427,3 +427,51 @@ therefore untested until Task 25.
 sent. It makes the traffic logic unit-testable with no network, makes runs
 reproducible by seed, and means a failed run can be replayed exactly — the same
 reason record/replay is used for debugging distributed systems.
+
+### Task 5 — Request-observing middleware ✅ 2026-12-02
+
+**Files:** `apps/demo-api/app/observability.py`, `tests/test_middleware.py`,
+`apps/demo-api/app/main.py` (two lines added).
+
+**Goal:** observe every request without any endpoint knowing it is observed.
+This is the installation model APIAttic depends on — a company adopting the
+tool adds one line at startup, not changes to 200 endpoint functions.
+
+**What the middleware captures per request:** HTTP method, route template,
+status code, consumer identity from `X-Client-Id`, and duration in
+milliseconds. It also attaches an `X-Response-Time-Ms` response header.
+
+**Decisions:**
+- Route templates resolved by asking the app's own router which route matches
+  (`route.matches(...)` returning `Match.FULL`), with a fallback to the
+  concrete path. Counting by concrete path would turn 10,000 orders into
+  10,000 endpoints and make every number meaningless.
+- `time.perf_counter()` rather than wall-clock time. A monotonic clock cannot
+  jump backwards on a clock correction and report a negative duration.
+- Observation wrapped in `try/except`, logging failures instead of raising.
+  **Fail-open is the project's core safety rule:** no one installs monitoring
+  that can take their API down.
+- Named logger (`apiattic.demo.access`) so these messages can be filtered or
+  silenced independently of the application's own logging.
+- Lazy `%s` log formatting rather than f-strings, so the message is only built
+  if it is actually emitted.
+
+**Verified:**
+
+| Check | Result |
+|---|---|
+| `pytest -q` | `46 passed` (39 earlier + 7 new) |
+| Live run, 50 simulated requests | every request logged with template, client and duration |
+| Log line sample | `GET /orders/{order_id} status=200 client=admin-dashboard duration_ms=0.50` while uvicorn logged the concrete `/orders/5003` |
+| Fail-open test | observer forced to raise; request still returned 200 |
+| Commit | `731f509` |
+
+**Known weaknesses:**
+- `resolve_route_template` loops over every route on every request. Fine at six
+  routes; needs caching before any real workload. Revisited in Task 25.
+- Nothing is extracted from the response body yet — that is Task 6.
+
+**Interview talking point:** why monitoring code must fail open, and how it was
+proved. A test deliberately makes the observer raise and asserts the endpoint
+still returns 200. Claiming "it's safe" is worthless; a test that breaks the
+thing on purpose is evidence.

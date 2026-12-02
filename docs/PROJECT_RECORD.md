@@ -1,7 +1,8 @@
 # APIAttic — Project Record
 
 **Last updated:** 2026-12-02
-**Status:** Tasks 1, 1.5 and 2 complete. Next: Task 3 — demo REST API.
+**Last updated:** 2026-12-02
+**Status:** Tasks 1, 1.5, 2 and 3 complete. Next: Task 4 — traffic simulator.REST API.
 
 2. In the PHASE A table, change the Task 2 row to:
 **Repo:** https://github.com/eswarireddy29/apiattic
@@ -153,7 +154,7 @@ declared), `ghost` (declared but never sent), `insufficient-evidence`.
 ### PHASE B — DEMO API AND SDK
 | # | Task | Status |
 |---|---|---|
-| 3 | Demo REST API with nested JSON | ⬜ |
+| 3 | Demo REST API with nested JSON | ✅|
 | 4 | Traffic simulator | ⬜ |
 | 5 | Middleware fundamentals | ⬜ |
 | 6 | Field-path extraction engine | ⬜ |
@@ -319,3 +320,59 @@ are fixed in Task 6.
 - *Why does traversal return `None` instead of raising?* An observability SDK
   that crashes on an unexpected payload shape takes the production API down with
   it. Fail quietly, record nothing, let the request succeed.
+
+### Task 3 — Demo REST API ✅ 2026-12-02
+
+**Files:** `apps/demo-api/app/__init__.py`, `data.py`, `models.py`, `main.py`,
+`tests/test_demo_api.py`.
+
+**Goal:** a realistic API for APIAttic to observe — nested objects, arrays,
+nullable fields, a sparse-fieldset query parameter, and legacy fields that no
+consumer should still need.
+
+**Endpoints:**
+
+| Method | Route | Notes |
+|---|---|---|
+| GET | `/health` | liveness, order count |
+| GET | `/orders` | paging (`page`, `limit`) and sparse fieldset (`fields=id,total`) |
+| GET | `/orders/{order_id}` | nested customer, address, items array, shipping; 404 when absent |
+| POST | `/orders` | Pydantic-validated body; 201 on success, 422 on bad input, 404 on unknown customer |
+| GET | `/customers/{customer_id}` | nested address |
+
+**Decisions:**
+- Legacy fields (`legacy_discount_code`, `customer.fax`,
+  `shipping.courier_code_old`, `items[].legacy_catalog_id`) planted on purpose.
+  Without known-dead fields the deprecation engine cannot be evaluated against
+  ground truth.
+- A sparse-fieldset parameter included from the start. It is the strongest
+  request-side signal APIAttic can collect — a consumer naming the exact fields
+  it wants — and Task 7 depends on it existing.
+- In-memory dicts rather than a database. State resets on restart and is not
+  thread-safe; recorded as acceptable for a fixture and replaced in Task 10.
+- Validation left entirely to Pydantic. No hand-written type checks in any
+  endpoint; invalid bodies are rejected with 422 before endpoint code runs.
+- Port 8001, keeping 8000 free for the collector in Task 12.
+
+**Verified:**
+
+| Check | Result |
+|---|---|
+| `uvicorn app.main:app --reload --port 8001` | server started on 127.0.0.1:8001 |
+| `/docs` | all five endpoints listed and callable |
+| `GET /orders?limit=2&fields=id,total` | two orders trimmed to `id` and `total` only |
+| `pytest -q` | `30 passed` (19 earlier + 11 new) |
+| Commit | `5196ea6` |
+
+**Known weaknesses:**
+- Sparse fieldsets filter top-level keys only; `fields=customer.name` is not
+  supported. Acceptable — real APIs vary, and APIAttic must handle both.
+- Data resets on every restart, so usage history across restarts is impossible
+  until Task 10.
+- One warning surfaced in the test run: _<paste the warning line here>_.
+  Triaged at Task 23.
+
+**Interview talking point:** why the demo API deliberately contains bad
+practice. A monitoring tool tested only against a clean API proves nothing —
+the legacy fields are the ground truth the deprecation engine is measured
+against.

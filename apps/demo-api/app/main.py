@@ -4,12 +4,18 @@ Five endpoints with nested JSON, a sparse-fieldset query parameter, and legacy
 fields kept alive on purpose so the deprecation engine has real candidates.
 """
 
+import logging
+
 from fastapi import FastAPI, HTTPException, Query
 
 from app.data import CUSTOMERS, ORDERS, next_order_id
 from app.models import OrderCreate
+from app.observability import add_request_logging
+
+logging.basicConfig(level=logging.INFO, format="%(levelname)s  %(name)s  %(message)s")
 
 app = FastAPI(title="APIAttic demo API", version="0.1.0")
+add_request_logging(app)
 
 
 @app.get("/health")

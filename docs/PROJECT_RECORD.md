@@ -1,7 +1,9 @@
 # APIAttic — Project Record
 
-**Last updated:** 2026-12-01
-**Status:** Task 1 and Task 1.5 complete. Next: Task 2.
+**Last updated:** 2026-12-02
+**Status:** Tasks 1, 1.5 and 2 complete. Next: Task 3 — demo REST API.
+
+2. In the PHASE A table, change the Task 2 row to:
 **Repo:** https://github.com/eswarireddy29/apiattic
 
 > **To continue this project in a new chat:** paste this entire file, then add
@@ -146,7 +148,7 @@ declared), `ghost` (declared but never sent), `insufficient-evidence`.
 |---|---|---|
 | 1 | Environment and project skeleton | ✅ |
 | 1.5 | Project record and continuity | ✅ |
-| 2 | Python, HTTP and JSON fundamentals | ⬜ |
+| 2 | Python, HTTP and JSON fundamentals | ✅ |
 
 ### PHASE B — DEMO API AND SDK
 | # | Task | Status |
@@ -262,3 +264,58 @@ project can be resumed in a fresh chat by pasting a single file.
 **Verified:** file present in the repo, README links to it.
 
 ---
+### Task 2 — Python, HTTP and JSON fundamentals ✅ 2026-12-02
+
+**Files:** `learning/task02_fundamentals.py`, `tests/test_task02_fundamentals.py`.
+
+**Goal:** learn only the Python and web concepts APIAttic needs, and prove it by
+making a test suite pass. Six functions, each a miniature of something the SDK
+will do for real later.
+
+| Function | Rehearses | Used later in |
+|---|---|---|
+| `count_fields` | dict basics | everywhere |
+| `classify_status` | HTTP status families | Task 5 — only successful responses count as usage |
+| `parse_query_string` | query-string parsing | Task 7 — request-side signals |
+| `describe_type` | Python ↔ JSON type mapping | Task 6 — field typing |
+| `get_nested` | safe traversal of nested dicts | Task 6 — tolerating malformed payloads |
+| `flatten_keys` | recursion over nested JSON | Task 6 — the field-path engine itself |
+
+**Decisions:**
+- Exercises written as failing tests first, implemented after. Running the suite
+  before implementing proves the tests actually test something.
+- Lists deliberately excluded from `flatten_keys` at this stage. Array handling
+  (`items[*].sku`), depth caps and sensitive-path policy arrive in Task 6, so
+  the recursion is learned on its own before the complications.
+- `get_nested` returns `None` rather than raising. Monitoring code must never
+  crash the API it observes.
+
+**Bugs found and fixed:**
+- `pytest` aborted with "import file mismatch" — a duplicate copy of the test
+  file existed in `learning/`, giving two modules the same name. Fixed by
+  deleting the stray copy and clearing `__pycache__`.
+- `pytest` then collected only 3 tests — `tests/test_task02_fundamentals.py`
+  was 0 bytes; the paste had never been saved. Fixed by re-pasting and saving.
+
+**Verified:**
+
+| Check | Result |
+|---|---|
+| `pytest -q` before implementing | `16 failed, 3 passed` |
+| `pytest -q` after implementing | `19 passed in 0.47s` |
+| Commits | `adec870` exercises and tests, `b3d3e35` implementations |
+
+**Known weakness:** `flatten_keys` ignores lists entirely and has no depth
+limit, so a deeply nested or hostile payload would recurse without bound. Both
+are fixed in Task 6.
+
+**Interview talking points:**
+- *Why check `bool` before `int` when typing JSON values?* In Python `bool`
+  subclasses `int`, so `isinstance(True, int)` is `True`. Check numbers first
+  and every boolean field in the API gets reported as a number.
+- *`append` vs `extend` in the recursive call?* The recursive call returns a
+  list. `append` would nest that list inside the result, producing
+  `["id", ["customer.name"]]`. `extend` merges its items, producing a flat list.
+- *Why does traversal return `None` instead of raising?* An observability SDK
+  that crashes on an unexpected payload shape takes the production API down with
+  it. Fail quietly, record nothing, let the request succeed.

@@ -648,3 +648,53 @@ sampling rate is stored with every count, the miss probability is computable,
 and rare new fields bypass sampling entirely. A tool that reported "unused:
 delete" from sampled data without that arithmetic would eventually delete a
 field a paying customer depended on.
+### Task 9 — Batching, flushing and fail-open delivery ✅ 2026-12-03
+
+**Files:** `packages/sdk-python/apiattic_sdk/flusher.py`, `tests/test_flusher.py`.
+
+**Goal:** empty the buffer in the background and deliver it, without ever
+slowing or breaking the host API, and without unbounded memory growth.
+
+**Decisions:**
+- Delivery runs on a **daemon** background thread, so monitoring can never keep
+  the host process alive or make a request wait on the network.
+- `threading.Event.wait(interval)` instead of `sleep`, so `stop()` takes effect
+  immediately rather than after the full interval.
+- Each batch carries a **batch id**, and a retry re-sends the same id. Delivery
+  is therefore **at-least-once**; the collector will deduplicate by id in
+  Task 12. Over an unreliable network you can guarantee delivery or uniqueness
+  cheaply, not both — so uniqueness is handled on the receiving side.
+- After the attempts are exhausted the batch is **dropped**, logged and counted.
+  Losing monitoring data is a nuisance; taking down a customer's API ends the
+  product.
+- The transport is **injected**, not constructed internally. Every failure path
+  — first-attempt failure, permanent failure, duplicate delivery — is tested in
+  milliseconds with no network and no server.
+- `stop()` performs a final flush so a clean shutdown delivers what is left.
+
+**Verified:**
+
+| Check | Result |
+|---|---|
+| `pytest -q` | `101 passed` (88 earlier + 13 new) |
+| Batching | 10 rows at max 4 per batch → batches of 4, 4, 2 |
+| Retry identity | the same `batch_id` sent on both attempts |
+| Recovery | success after one failure, 0 rows dropped |
+| Fail-open demo | collector permanently dead: `rows_sent: 0, rows_dropped: 26, ok: False`, process unaffected |
+| Commit | `332d694` |
+
+**Known weaknesses:**
+- `HttpTransport` is written but **unproven** — the collector does not exist
+  yet. It is verified end to end in Task 13, not before.
+- Dropped batches are gone for good; there is no disk spool or retry queue.
+  Deliberate: a spool would reintroduce the unbounded growth this design exists
+  to prevent.
+- A single flusher thread. Adequate at the interval and batch sizes used.
+
+**Interview talking points:**
+- *At-least-once vs exactly-once delivery.* A retried batch may already have
+  arrived, so the receiver must be idempotent. The batch id is what makes that
+  possible.
+- *Why drop data on failure?* The alternative is growing memory inside someone
+  else's production process. Monitoring that can kill the host is worse than
+  monitoring with gaps — and the gaps are counted, not hidden.

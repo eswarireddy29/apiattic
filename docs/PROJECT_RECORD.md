@@ -698,3 +698,53 @@ slowing or breaking the host API, and without unbounded memory growth.
 - *Why drop data on failure?* The alternative is growing memory inside someone
   else's production process. Monitoring that can kill the host is worse than
   monitoring with gaps — and the gaps are counted, not hidden.
+
+### Task 10 — PostgreSQL and SQL fundamentals ✅ 2026-12-03
+
+**Files:** `learning/task10_sql_practice.sql`, `tests/test_database.py`, `.env`
+(untracked).
+
+**Goal:** storage that survives a restart. Every claim APIAttic makes —
+"not requested in 90 days" — is impossible from in-memory counters alone.
+
+**Setup:** PostgreSQL 19 on **port 5433**, database `apiattic`, owned by a
+non-superuser role `apiattic`. Driver: `psycopg` 3.3.9.
+
+**Decisions:**
+- A dedicated non-superuser role owns the database. The superuser is used once
+  to create it and then not again.
+- Credentials live in `.env`, which is gitignored. Only `.env.example` is
+  committed.
+- Database tests **skip** rather than fail when no database is reachable, so the
+  suite stays green on a machine without PostgreSQL — necessary for CI in
+  Task 22.
+- `DATABASE_URL` is stored in SQLAlchemy form (`postgresql+psycopg://`); the raw
+  psycopg driver needs the `+psycopg` suffix stripped.
+
+**Bugs found and fixed:**
+- `password authentication failed for user "postgres"` — two PostgreSQL servers
+  were installed: version 17 on port 5432 (pre-existing, password unknown) and
+  version 19 on port 5433 (newly installed). The client was connecting to the
+  wrong one. Diagnosed by reading the `port` setting in each instance's
+  `postgresql.conf` and matching the listening process. Resolved by using 5433
+  throughout and leaving the 17 instance alone.
+- `psql` on PATH was version 17 while the server was 19, producing a
+  version-mismatch warning. Fixed by putting version 19's `bin` first on PATH.
+- `password authentication failed for user "apiattic"` — the role existed but
+  its password had not been set as expected. Fixed with `ALTER USER ... WITH
+  PASSWORD`, then `$env:PGPASSWORD` used to remove interactive-typing errors
+  for the rest of the session.
+
+**Verified:**
+
+| Check | Result |
+|---|---|
+| `psql --version` | PostgreSQL 19 client matching the 19 server |
+| `SELECT version()` as `apiattic` | PostgreSQL 19.0 |
+| SQL practice file | all statements ran; the "exposed but never requested" query returned `legacy_discount_code`, `customer.fax`, `customer.name` |
+| `pytest -q` | `105 passed` (101 earlier + 4 new) |
+
+**Interview talking point:** the six-line SQL query that finds fields sent but
+never requested is the entire product in miniature. Everything from Task 11
+onward exists to make that query trustworthy at scale — real volumes, time
+windows, sampling rates, and a confidence figure attached to every answer.

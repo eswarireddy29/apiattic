@@ -868,3 +868,76 @@ dashboards, no analysis.
 - *Why is SHA-256 right here but wrong for passwords?* Entropy. Slow hashing
   buys nothing against 256 bits of randomness, and costs latency on every
   request.
+
+### Task 13 — End-to-end integration ✅ 2026-12-07
+
+**Files:** `packages/sdk-python/apiattic_sdk/integration.py`,
+`tests/test_integration.py`, `apps/demo-api/app/main.py` (SDK installed).
+
+**Goal:** connect every component and prove real traffic produces real rows.
+`install(app)` attaches the middleware, creates the buffer and starts the
+flusher — one line, which is the product's entire adoption cost.
+
+**Decisions:**
+- The response stream is consumed to read the body, then the response is
+  **rebuilt** from the captured bytes. A dedicated test asserts the body is
+  returned unchanged; without it, a mistake here would silently empty every
+  response the API sends.
+- **Request-body signals are deliberately not captured.** Consuming the request
+  stream inside `BaseHTTPMiddleware` can leave the endpoint with an empty body.
+  Rather than ship something that works most of the time, this waits for a
+  rewrite as pure ASGI middleware. `build_signals` already supports it.
+- Only successful responses count as usage; 4xx and 5xx are ignored.
+- `/health`, `/docs`, `/openapi.json` and `/redoc` are ignored — infrastructure
+  traffic would be noise nobody will ever deprecate.
+- Captured bodies are capped at 1 MB and parsed only when the content type is
+  JSON.
+- Shutdown flush registered with `atexit` rather than FastAPI event handlers,
+  which avoids deprecated APIs and keeps the SDK framework-agnostic.
+- `APIATTIC_ENABLED=0` disables instrumentation entirely — needed to measure
+  the SDK's overhead against a clean baseline in Task 25.
+
+**Bugs found and fixed:**
+- Collector returned 401 for every batch: `.env` contained
+  `APIATTIC_API_KEY=APIATTIC_API_KEY=apiattic_...` — the variable name pasted
+  twice, giving a 69-character value instead of 52. Found by printing the
+  loaded key's length.
+- After fixing the key, batches still never arrived: `httpx.ConnectTimeout`.
+  A leftover process was holding port 8000 without serving. Diagnosed by
+  calling `HttpTransport` directly from the command line rather than guessing;
+  the error named the exact failure. Resolved by killing the process on the
+  port and restarting the collector.
+
+**Verified:**
+
+| Check | Result |
+|---|---|
+| `pytest -q` | `136 passed` (125 earlier + 11 new) |
+| Live run, 300 simulated requests | 0 error responses |
+| Collector | batches accepted over real HTTP |
+| Database | 5 request fields, 93 response fields recorded |
+| Deprecation query | `legacy_discount_code`: 107 exposures, 3 consumers, 0 requests |
+| Commit | `2f60e78` |
+
+**Finding that changes Task 19 — recorded because it was discovered from real
+data, not planning:** comparing requested and exposed field names as plain
+strings is wrong.
+- `/orders` returns an envelope `{page, limit, total, items: [...]}`, so an
+  order's `id` appears at `items[*].id` while the consumer requests it as `id`
+  via `?fields=id,total,status`. The naive query marks `items[*].id` unused
+  when it is one of the most-used fields in the system.
+- `limit` and `page` are echoed in the response body but requested as
+  `query.limit` and `query.page`, so the namespaces never match.
+
+The verdict engine must therefore resolve requested names against the response
+shape **per route**, including envelope prefixes. Without that it would
+confidently recommend deleting fields that are in constant use — the single
+worst failure this product could have.
+
+**Known weaknesses:** request-body signals uncaptured (above); `HttpTransport`
+now proven, but only against a local collector.
+
+**Interview talking point:** the discovery above. Building the naive version
+first and running it against realistic traffic surfaced a correctness flaw that
+no amount of up-front design discussion had caught — and it was caught before
+the engine that would have acted on it existed.

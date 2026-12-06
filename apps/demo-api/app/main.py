@@ -5,17 +5,29 @@ fields kept alive on purpose so the deprecation engine has real candidates.
 """
 
 import logging
+import os
+import sys
+from pathlib import Path
 
+from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Query
 
-from app.data import CUSTOMERS, ORDERS, next_order_id
-from app.models import OrderCreate
-from app.observability import add_request_logging
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "packages" / "sdk-python"))
+load_dotenv(Path(__file__).resolve().parents[3] / ".env")
+
+from apiattic_sdk.integration import install  # noqa: E402
+
+from app.data import CUSTOMERS, ORDERS, next_order_id  # noqa: E402
+from app.models import OrderCreate  # noqa: E402
+from app.observability import add_request_logging  # noqa: E402
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s  %(name)s  %(message)s")
 
 app = FastAPI(title="APIAttic demo API", version="0.1.0")
 add_request_logging(app)
+
+if os.getenv("APIATTIC_ENABLED", "1") == "1":
+    install(app, flush_interval=3.0)
 
 
 @app.get("/health")

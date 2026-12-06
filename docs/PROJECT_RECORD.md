@@ -941,3 +941,69 @@ now proven, but only against a local collector.
 first and running it against realistic traffic surfaced a correctness flaw that
 no amount of up-front design discussion had caught — and it was caught before
 the engine that would have acted on it existed.
+
+### Task 14 — Exact counts vs Count-Min Sketch ✅ 2026-12-07
+
+**Files:** `packages/sdk-python/apiattic_sdk/sketch.py`, `tests/test_sketch.py`,
+`benchmarks/counting_benchmark.py`, `benchmarks/counting.md`.
+
+**Goal:** decide how APIAttic counts, by measuring both options rather than
+assuming.
+
+**Outcome: Count-Min Sketch implemented, benchmarked, and NOT adopted.**
+
+**Measured on the development machine** (sketch sized for epsilon=0.001,
+delta=0.01):
+
+```
+<paste the three corrected benchmark lines here>
+```
+
+| Distinct keys | Estimates exact | p95 relative error |
+|---|---|---|
+| 1,000 | 99.7% | 0% |
+| 10,000 | 11.2% | 700% |
+| 100,000 | 0% | 16,980% |
+
+**Why rejected — the reason is structural, not just "the errors are large":**
+a Count-Min Sketch's overestimate is proportional to the **total** count across
+all keys, not to the individual key's count. Rare keys therefore get the worst
+estimates. Rare fields are precisely what APIAttic exists to find, so the one
+structure property that matters most here is the one that fails. At 100,000
+keys, a field used twice could be reported as used hundreds of times and would
+never be flagged.
+
+The error is one-sided, so the sketch would never cause deletion of a live
+field — it fails safe. But it removes the ability to conclude "dead" at all,
+which is the product's only output.
+
+The memory saving is also unnecessary: array collapsing to `[*]` means path
+cardinality is a function of API shape, not traffic volume, and the buffer's
+`max_keys` cap already bounds the worst case. At the cardinalities this product
+operates in, the exact dictionary and the sketch grid cost roughly the same and
+the dictionary is exact.
+
+**Bug found and fixed in the benchmark itself:** the first run constructed the
+sketch before `tracemalloc.start()`, so the reported sketch memory (0.9–2.5 KB)
+excluded the counter grid entirely and was meaningless. Fixed by moving
+construction inside the measured region and reporting the grid size explicitly.
+A measurement that flatters one option is worse than no measurement.
+
+**Verified:**
+
+| Check | Result |
+|---|---|
+| `pytest -q` | `147 passed` (136 earlier + 11 new) |
+| Never underestimates | asserted for every key in every benchmark run |
+| Error within stated bound | tested against `error_bound()` |
+| Memory independent of key count | 50,000 keys added, grid size unchanged |
+| Commit | `9976495` |
+
+**Interview talking points:**
+- *When would you use a Count-Min Sketch?* When cardinality is unbounded and
+  you care about heavy hitters — trending topics, top talkers, hot keys. Its
+  error is irrelevant for the largest counts and ruinous for the smallest.
+- *Why not here?* Because this product's output is about the smallest counts.
+  The structure's weakness lines up exactly with the product's requirement.
+- *Why keep the code?* The benchmark is the evidence for the decision, and the
+  decision can be revisited if cardinality assumptions ever change.

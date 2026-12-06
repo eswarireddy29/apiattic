@@ -46,8 +46,8 @@ def measure_exact(workload: dict[str, int]) -> dict:
 
 
 def measure_sketch(workload: dict[str, int]) -> dict:
-    sketch = CountMinSketch.from_error_bounds(epsilon=EPSILON, delta=DELTA)
     tracemalloc.start()
+    sketch = CountMinSketch.from_error_bounds(epsilon=EPSILON, delta=DELTA)
     for key, count in workload.items():
         sketch.add(key, count)
     _, peak = tracemalloc.get_traced_memory()
@@ -108,9 +108,9 @@ def main() -> None:
         print(
             f"{distinct_keys:>7,} keys  "
             f"exact {exact['bytes'] / 1024:>9.1f} KB   "
-            f"sketch {sketch['bytes'] / 1024:>9.1f} KB   "
+            f"sketch grid {sketch['grid_bytes'] / 1024:>7.1f} KB   "
             f"exact estimates {sketch['exact_fraction'] * 100:>5.1f}%   "
-            f"p95 error {sketch['p95_error'] * 100:>6.2f}%"
+            f"p95 error {sketch['p95_error'] * 100:>8.2f}%"
         )
 
     output = ROOT / "benchmarks" / "counting.md"

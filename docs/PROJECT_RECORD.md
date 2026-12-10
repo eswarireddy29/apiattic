@@ -1061,3 +1061,47 @@ A measurement that flatters one option is worse than no measurement.
   The structure's weakness lines up exactly with the product's requirement.
 - *Why keep the code?* The benchmark is the evidence for the decision, and the
   decision can be revisited if cardinality assumptions ever change.
+### Task 15 — HyperLogLog, evaluated and rejected ✅ 2026-12-10
+
+**Files:** `benchmarks/distinct_analysis.py`, `benchmarks/distinct_counting.md`,
+`tests/conftest.py`.
+
+**Goal:** the roadmap listed HyperLogLog as "only if justified". This task
+checked whether it is, against this project's own database.
+
+**Outcome: not justified. No approximate distinct-counting structure adopted.**
+
+**Measured:**
+
+| Measure | Value | Exact query time |
+|---|---|---|
+| distinct consumers | 4 | 2.72 ms |
+| distinct field paths | 66 | 2.37 ms |
+| distinct field identities | 98 | 0.43 ms |
+| usage bucket rows | 227 | 2.94 ms |
+| max distinct consumers per field | 3 | 2.24 ms |
+
+**Reasoning:**
+1. **Correctness.** A verdict of "used by exactly one consumer — coordinate and
+   remove" must be exact. HyperLogLog's typical ~2% error and its behaviour at
+   small cardinalities cannot support that claim.
+2. **Cardinality is bounded by API shape, not traffic.** Distinct consumers is
+   the number of client applications — tens to low hundreds even for a large
+   enterprise API. HyperLogLog's advantage begins in the millions.
+3. **Exact counting already costs ~3 ms** on indexed columns, with no error to
+   explain to a user.
+
+**Side fix:** added `tests/conftest.py` setting `APIATTIC_ENABLED=0`. Importing
+the demo API in tests was running `install(app)`, starting a real background
+flusher that tried to reach a collector that was not running and dropped ~96
+rows at interpreter exit. Harmless — fail-open behaving correctly — but it
+polluted test output and slowed the suite.
+
+**Verified:** `pytest -q` → `147 passed`, no flush errors.
+
+**Interview talking point:** two probabilistic structures were evaluated for
+this project and both were rejected, each for a specific measured reason. Count-
+Min Sketch because its error is proportional to total volume and therefore worst
+for the rare fields the product must detect; HyperLogLog because the product's
+output requires exact small counts. Knowing when *not* to use a well-known
+structure is the harder half of knowing it.

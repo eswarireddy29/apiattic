@@ -1105,3 +1105,46 @@ Min Sketch because its error is proportional to total volume and therefore worst
 for the rare fields the product must detect; HyperLogLog because the product's
 output requires exact small counts. Knowing when *not* to use a well-known
 structure is the harder half of knowing it.
+### Task 16 — Time buckets and rollups ✅ 2026-12-10
+
+**Files:** `services/collector/collector/rollup.py`,
+`services/collector/scripts/run_rollup.py`, `tests/test_rollup.py`.
+
+**Goal:** stop `usage_bucket` growing without limit. A realistic API with 5,000
+field identities and 20 consumers produces roughly 2.4 million hourly rows per
+day; without compaction the table becomes unusable within weeks.
+
+**What the rollup does:** hourly rows older than a cutoff (default 7 days) are
+compacted into one daily row per field, per consumer, per day. Rows older than
+the retention window (default 90 days) are deleted.
+
+**Decisions:**
+- The rollup preserves `SUM(count)` and `MAX(last_seen)` — the two facts every
+  verdict depends on. Losing either would blind the engine.
+- **Sample rate is carried forward as a count-weighted average**,
+  `SUM(count * sample_rate) / SUM(count)`, not a plain average. An hour with
+  10,000 observations must not count the same as an hour with three. Tested
+  explicitly: 900 rows at rate 1.0 and 100 at rate 0.5 roll up to 0.95, not the
+  naive 0.75.
+- Insert and delete happen **in one transaction**, making the job idempotent —
+  a second run finds nothing left to compact.
+- The job is global maintenance, not per-project, and operates on the whole
+  table by design.
+- `--dry-run` reports what would change and rolls back, so the job can be
+  inspected before being scheduled.
+
+**Bug found in the tests, not the code:** two tests asserted on the job's global
+return value while a shared development database contained rows from earlier
+manual testing — including a row dated December 2025 from the Task 12 curl test,
+which fell outside both cutoffs. The functions were correct; the assertions were
+claiming ownership of data the tests did not create. Fixed by asserting exactly
+on the test's own `field_id` and treating global tallies as lower bounds.
+
+**Verified:** `pytest -q` → `155 passed` (147 earlier + 8 new), covering
+compaction, untouched recent rows, `last_seen` preservation, count-weighted
+sample rate, idempotency, day separation, and both retention cases.
+
+**Interview talking point:** why the sample rate needs weighted aggregation.
+It is the kind of detail that silently corrupts analytics — the data still looks
+plausible, the totals still add up, and every confidence calculation downstream
+is quietly wrong.

@@ -1148,3 +1148,63 @@ sample rate, idempotency, day separation, and both retention cases.
 It is the kind of detail that silently corrupts analytics — the data still looks
 plausible, the totals still add up, and every confidence calculation downstream
 is quietly wrong.
+### Task 17 — OpenAPI specification parsing ✅ 2026-12-11
+
+**Files:** `services/collector/collector/openapi.py`,
+`services/collector/scripts/load_spec.py`, `tests/test_openapi.py`,
+`apps/demo-api/app/models.py` and `main.py` (response models added).
+
+**Goal:** read what the API *claims* to offer, so Task 18 can compare it against
+what was *observed*. Declared fields are flattened using exactly the same path
+conventions and namespaces as the observation engine — without that alignment
+the two sides could never be compared.
+
+**Parsing decisions:**
+- `$ref` resolved for local references; remote references are not fetched.
+- Reference **cycles** tracked with a visited set, so a self-referencing schema
+  (a `Node` containing `Node` children) stops instead of hanging.
+- `allOf` / `anyOf` / `oneOf`: **every** branch is collected. A field missed
+  here could later be recommended for deletion, so over-collecting is the safe
+  direction.
+- Only 2xx responses count as declared output; error schemas are ignored.
+- Free-form maps (`additionalProperties`) record the parent path only — their
+  keys are not knowable from the spec.
+- Specs are fingerprinted with SHA-256, so re-loading an identical document is
+  a no-op while one changed character creates a new version.
+
+**Finding that forced a change to the demo API:** the first run of the parser
+against the real generated spec returned **zero** declared fields for
+`/orders/{order_id}`. The endpoint was annotated `-> dict`, so FastAPI emitted
+"an object, contents unknown". A spec that declares nothing makes Task 18's
+drift and ghost detection impossible to demonstrate. Response models
+(`OrderOut`, `CustomerOut`, `AddressOut`, `ItemOut`, `ShippingOut`) were added
+and applied to `GET /orders/{order_id}` and `POST /orders`.
+
+`/orders` (the list) and `/customers/{customer_id}` were **deliberately left
+undeclared**: the list endpoint's sparse-fieldset responses cannot fit a fixed
+model, and leaving them undeclared gives Task 18 genuine drift to detect.
+
+The legacy fields are declared on purpose — documented, shipped, and unused is
+precisely the situation the product exists to find.
+
+**Bug during the edit:** the `response_model` change was applied to the wrong
+decorator, leaving `get_order` behind `@app.post` and deleting the
+`GET /orders/{order_id}` route entirely. Five tests failed at once —
+404 on single-order reads, 422 on creates, and the middleware logging a
+concrete path because no route template matched. Diagnosed by listing every
+decorator and function in file order and seeing the mismatch directly.
+
+**Verified:**
+
+| Check | Result |
+|---|---|
+| `pytest -q` | `168 passed` (155 earlier + 13 new) |
+| Spec loaded from the live demo API | `stored`, `<N>` declared fields |
+| Second load | `unchanged` — checksum recognised the identical document |
+| Cycle safety | self-referencing schema parsed without hanging |
+
+**Interview talking point:** a specification is a claim, not evidence. The
+parser's job is to capture the claim faithfully — including its gaps — so the
+system can report where claim and reality disagree. The demo API's `-> dict`
+annotation is the most common form of that gap in real codebases: the endpoint
+works perfectly and documents nothing.

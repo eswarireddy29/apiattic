@@ -534,8 +534,62 @@ the foundation every count and verdict in the project is built on.
   between a library catalogue and a photocopier. The catalogue answers the
   business question with none of the privacy, security or compliance exposure
   of holding the contents — which is what makes the tool installable at all.
+### Task 7 — Consumer identity and signal types ✅ 2026-12-02
 
-  ### Task 7 — Consumer identity and signal types ✅ 2026-12-02
+**Files:** `packages/sdk-python/apiattic_sdk/signals.py`, `tests/test_signals.py`.
+
+**Goal:** turn one observed request into evidence — who touched which field,
+and how strong that evidence is.
+
+**The two evidence types:**
+
+| Type | Meaning | Strength |
+|---|---|---|
+| `request` | the consumer named the field (query parameter, sparse fieldset, or request body) | strong — proof of intent |
+| `response` | the API included the field in what it sent | weak — proof of exposure only |
+
+**Three namespaces,** so unrelated things are never counted together:
+`query.<name>` for query parameters, `body.<path>` for request-body fields, and
+unprefixed paths for response-shape fields. A sparse fieldset
+(`?fields=id,total`) is deliberately recorded **unprefixed** as a `request`
+signal, because those names address response fields — that is the join that
+lets a field accumulate both kinds of evidence and makes the eventual verdict
+possible.
+
+**Decisions:**
+- `X-Client-Id` is attacker-controlled input: lowercased, trimmed, length-capped
+  at 64 and matched against `^[a-z0-9][a-z0-9._-]*$`. Anything failing becomes
+  `unknown` rather than being dropped — the usage still happened, and discarding
+  the whole record over one bad header would lose real data.
+- Two concrete risks this closes: cardinality explosion (a buggy client sending
+  a fresh random id per request would create a new "client" per request), and
+  log/storage injection via newlines or control characters.
+- `Signal` is a frozen dataclass — immutable, hashable, safe to batch.
+- `SignalSet.complete` is the logical AND of every extraction's completeness, so
+  truncation uncertainty travels with the data instead of being lost at the
+  boundary.
+
+**Verified:**
+
+| Check | Result |
+|---|---|
+| `pytest -q` | `74 passed` (60 earlier + 14 new) |
+| Real order payload | `legacy_discount_code` and `customer.fax` present as exposed, absent from requested |
+| Sparse fieldset | `?fields=id,total` produced unprefixed `id` and `total` request signals |
+| Commit | `3896851` |
+
+**Known weaknesses:** signals were produced and discarded at this stage —
+aggregation arrived in Task 8, persistence in Task 12. Only three signal
+sources exist (query, body, response); true client-side read tracking remains
+an optional future enhancement.
+
+**Interview talking point:** why a monitoring tool that counts response fields
+is worse than useless. Every response ships every field, so exposure counts make
+dead fields look like the most popular ones in the system. Separating "named by
+the consumer" from "shipped by the server" is the distinction the entire product
+rests on.
+
+### Task 7 — Consumer identity and signal types ✅ 2026-12-02
 
 **Files:** `packages/sdk-python/apiattic_sdk/signals.py`, `tests/test_signals.py`.
 

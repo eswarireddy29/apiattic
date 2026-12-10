@@ -18,7 +18,7 @@ load_dotenv(Path(__file__).resolve().parents[3] / ".env")
 from apiattic_sdk.integration import install  # noqa: E402
 
 from app.data import CUSTOMERS, ORDERS, next_order_id  # noqa: E402
-from app.models import OrderCreate  # noqa: E402
+from app.models import OrderCreate, OrderOut  # noqa: E402
 from app.observability import add_request_logging  # noqa: E402
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s  %(name)s  %(message)s")
@@ -66,7 +66,7 @@ def list_orders(
     }
 
 
-@app.get("/orders/{order_id}")
+@app.get("/orders/{order_id}", response_model=OrderOut)
 def get_order(order_id: int) -> dict:
     """Return one order with its customer, items and shipping nested inside."""
     order = ORDERS.get(order_id)
@@ -75,7 +75,7 @@ def get_order(order_id: int) -> dict:
     return order
 
 
-@app.post("/orders", status_code=201)
+@app.post("/orders", status_code=201, response_model=OrderOut)
 def create_order(payload: OrderCreate) -> dict:
     """Create an order. Body is validated by Pydantic before this code runs."""
     customer = CUSTOMERS.get(payload.customer_id)

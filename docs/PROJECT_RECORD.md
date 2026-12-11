@@ -1208,3 +1208,74 @@ parser's job is to capture the claim faithfully — including its gaps — so th
 system can report where claim and reality disagree. The demo API's `-> dict`
 annotation is the most common form of that gap in real codebases: the endpoint
 works perfectly and documents nothing.
+
+### Task 18 — Schema diff: drift, ghost and unobservable ✅ 2026-12-11
+
+**Files:** `services/collector/collector/diff.py`,
+`services/collector/scripts/report_drift.py`, `tests/test_diff.py`.
+
+**Goal:** put declared (Task 17) and observed (Task 13) side by side and
+classify every field.
+
+| Class | Meaning | Why it matters |
+|---|---|---|
+| matched | declared and observed | normal |
+| drift | observed, never declared | undocumented behaviour clients may already depend on, with no contract covering it |
+| ghost | declared, never observed | the documentation is lying; developers write code against a field that never arrives |
+| unobservable | declared, and the SDK cannot see it | absence of evidence, explicitly not treated as evidence of absence |
+
+**Result against real data:**
+`{'matched': 54, 'drift': 43, 'ghost': 1, 'unobservable': 4}`
+
+- **Genuine ghost:** `GET /orders query.page` — declared in the spec, never used
+  by any consumer across 300 simulated requests.
+- **Genuine drift:** 11 fields on `/customers/{customer_id}` and the `/orders`
+  list response, both deliberately left undeclared in Task 17.
+
+**The finding that changed the design — false ghosts.** The first run reported
+five ghosts, four of them `POST /orders body.*`. Those fields are not unused;
+the SDK cannot observe request bodies at all (the deliberate ASGI limitation
+from Task 13). Reporting them as "declared but never observed" implies evidence
+that does not exist, and had Task 19 inherited it, the verdict engine would
+have recommended deleting the fields every create request depends on — the
+worst failure this product could produce.
+
+Fixed by adding a fourth classification. `UNOBSERVABLE_PREFIXES` lists path
+prefixes the SDK has no way of seeing; those are reported separately with the
+reason, never as ghosts. The rule generalises: any future blind spot gets
+declared as one rather than silently inflating the deletion list.
+
+**Design decisions:**
+- Classification is a pure function over two sets, so the logic is tested in
+  milliseconds with no database; the database functions only load the sets.
+- Identity is `(method, route, path)`. The same path on a different route or
+  method is a different field, and tests assert that.
+- Output is sorted, so reports are stable and diffable.
+- `diff_spec_versions` compares two spec versions and returns added/removed —
+  the input the Task 22 CI gate needs to ask "is anyone still using what this
+  pull request removes?"
+
+**Known limitation carried into Task 19:** sparse-fieldset request signals are
+compared against declared response paths, so `GET /orders id` (a consumer
+asking for `id` via `?fields=id`) is reported as drift. On this API that is
+arguably correct, since the list endpoint declares no response shape at all —
+but the general rule needs the route-aware, envelope-aware resolution recorded
+in the Task 13 finding.
+
+**Bugs found and fixed:**
+- Raw-SQL inserts into `spec_field` failed with a NOT NULL violation on
+  `deprecated`. The ORM defines `default=False`, which SQLAlchemy applies in
+  Python, not in the database — so any insert bypassing the ORM produces NULL.
+  The same gap exists on `usage_bucket.bucket_size`, `count`, `sample_rate`,
+  `spec_version.source` and `verdict.confidence`. Server-side defaults are
+  scheduled for Task 24.
+- `UNOBSERVABLE_PREFIXES` was pasted twice, and two older tests asserted the
+  three-key summary after a fourth key was added.
+
+**Verified:** `pytest -q` → `181 passed` (168 earlier + 13 new).
+
+**Interview talking point:** the four-way classification instead of three. A
+monitoring tool's credibility rests on never implying evidence it does not
+have. Separating "we looked and saw nothing" from "we cannot look" is the
+difference between a recommendation an engineer can act on and one that will
+eventually cause an outage.

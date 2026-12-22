@@ -1458,3 +1458,53 @@ Add-Content -Path docs\PROJECT_RECORD.md -Value $entry -Encoding utf8
 git add -A
 git commit -m "docs: record task 21 completion"
 git push
+
+### Task 22 — GitHub Actions deprecation gate ✅ 2026-12-22
+
+**Files:** `action/check_spec.py`, `action/action.yml`,
+`.github/workflows/api-deprecation-gate.yml`, `tests/test_gate.py`.
+
+**Goal:** turn the advice into enforcement. A pull request that deletes a field
+someone still uses fails the build, with the evidence written into the run
+summary.
+
+**How it works:** the script flattens the OpenAPI document on the pull request
+and the one on the base branch, takes the set difference to find removed
+fields, posts them to `POST /v1/check`, and returns exit code 1 if any are
+blocked. `mode: warn` reports without failing, for teams adopting the gate
+gradually.
+
+**Decisions:**
+- **Fails closed.** If the collector cannot be reached, the gate fails. A
+  safety check that passes silently when it cannot run is worse than no check,
+  because it manufactures confidence nobody earned.
+- The HTTP call is injected into `run()` as a callable, so all ten tests run
+  with no network and no database. The transport is the only untested line.
+- Output is markdown written to both stdout and `GITHUB_STEP_SUMMARY`, and
+  names the field, verdict, confidence and recommendation — not just "failed".
+- Packaged as a composite action so another repository can consume it with
+  four lines of YAML.
+
+**Verified locally against the running collector, 30-day window:**
+- Removing `GET /orders query.page` → **Passed**, exit code 0, cleared as
+  `dead` with confidence 1.00.
+- Removing `GET /orders query.fields` → **Blocked**, exit code 1, `in-use`,
+  confidence 1.00, "explicitly requested by 2 consumer(s)".
+- Collector pointed at a dead port → **Could not reach the collector**
+  (WinError 10061), exit code 1. Fail-closed behaviour confirmed with a real
+  connection error, not a mocked one.
+- `pytest -q` → `231 passed` (221 + 10).
+
+**NOT yet verified, stated plainly:** the workflow has never executed on
+GitHub's runners. GitHub's machines are on the internet; the collector is on
+localhost, so they cannot reach it. The workflow file and the two repository
+secrets it expects (`APIATTIC_COLLECTOR_URL`, `APIATTIC_API_KEY`) only become
+live once the collector is deployed in Task 26. Until then the gate is proven
+logic with an unproven deployment path, and should be described that way.
+
+**Interview talking point:** why fail-closed was the right default here even
+though it is the annoying one. A deprecation gate exists to prevent an outage
+that only shows up in someone else's system days later. If it waves changes
+through whenever the evidence service is down, the one time it matters is
+exactly the time it will not fire. The cost of being wrong is asymmetric, so
+the default follows the asymmetry.

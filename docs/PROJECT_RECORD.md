@@ -1352,3 +1352,53 @@ Add-Content -Path docs\PROJECT_RECORD.md -Value $entry -Encoding utf8
 git add -A
 git commit -m "feat: verdict engine with envelope resolution and observability-weighted confidence"
 git push
+cd $HOME\apiattic
+$entry = @'
+
+### Task 20 — Verdict and check APIs ✅ 2026-12-22
+
+**Files:** `services/collector/collector/main.py` (four endpoints),
+`services/collector/collector/schemas.py` (five response models),
+`tests/test_api.py`.
+
+**Goal:** make the engine reachable over HTTP, so the dashboard (Task 21) and
+the CI gate (Task 22) have something to call.
+
+| Endpoint | Caller | Answers |
+|---|---|---|
+| `GET /v1/summary` | dashboard header | field count and counts per verdict |
+| `GET /v1/fields` | dashboard field tree | observed fields with usage, filterable and paginated |
+| `GET /v1/verdicts` | dashboard main view | every verdict with its evidence |
+| `POST /v1/check` | CI gate | "this PR removes these fields — is that safe?" |
+
+**Decisions:**
+- `/v1/check` is a POST despite changing nothing, because it carries a list of
+  fields and GET requests should not have bodies.
+- **It always returns HTTP 200**, with the answer in `blocked`. A non-2xx would
+  make "this change is unsafe" indistinguishable from "the service is down",
+  and a gate that cannot tell those apart is one a team eventually switches
+  off. Real errors stay real errors.
+- **Fails closed.** Anything not explicitly `safe_to_remove` blocks — including
+  a field APIAttic has never observed, which returns a synthetic `unknown`
+  verdict. No record is not the same as cleared.
+- Filtering and pagination happen in SQL, not in the caller.
+- All four endpoints reuse the existing API-key dependency, so authentication
+  and project scoping are identical to ingest.
+
+**Verified:**
+
+| Check | Result |
+|---|---|
+| `pytest -q` | `219 passed` (207 earlier + 12 new) |
+| `GET /v1/summary?window_days=30` | 102 fields; `{insufficient-evidence: 63, in-use: 7, exposed-only: 26, dead: 2, unobservable: 4}`; 2 safe to remove |
+| `POST /v1/check` with `query.page` and `items[*].id` | `blocked: true`, `items[*].id` blocking as `in-use`, `query.page` allowed |
+| Unknown field | blocked with verdict `unknown` |
+| Commit | `d81ef9b` |
+
+**Interview talking point:** why a blocking result is HTTP 200. The gate has
+three possible outcomes — safe, unsafe, and unreachable — and conflating two of
+them is how safety checks end up disabled. The status code reports whether the
+service worked; the body reports what it decided.
+'@
+Add-Content -Path docs\PROJECT_RECORD.md -Value $entry -Encoding utf8
+Select-String -Path docs\PROJECT_RECORD.md -Pattern "^### Task 19|^### Task 20" | ForEach-Object { $_.Line }

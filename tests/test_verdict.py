@@ -29,6 +29,8 @@ def ev(**kwargs):
         "path": "legacy_discount_code",
         "sample_rate": 1.0,
         "route_observations": 500,
+        "naming_consumers": 2,
+        "route_consumers": 2,
     }
     base.update(kwargs)
     return FieldEvidence(**base)
@@ -122,3 +124,86 @@ def test_route_observation_proxy_is_documented_in_the_evidence():
 def test_window_length_appears_in_the_recommendation():
     verdict = evaluate(ev(response_count=50), window_days=30)
     assert "30 days" in verdict.recommendation
+
+
+from collector.verdict import detect_envelope, resolve_request_target  # noqa: E402
+from collector.verdict import _promote_fieldset_requests  # noqa: E402
+
+
+def test_promotion_is_scoped_to_method_and_route():
+    """A POST response sharing a bare name must not block GET promotion."""
+
+    def cell(request=0, response=0, consumers=1):
+        return {
+            "request": request,
+            "response": response,
+            "consumers": consumers,
+            "last_seen": None,
+            "rate": 1.0,
+        }
+
+    merged = {
+        ("GET", "/orders", "id"): cell(request=10),
+        ("GET", "/orders", "items[*].id"): cell(response=50, consumers=2),
+        ("GET", "/orders", "items[*].total"): cell(response=50, consumers=2),
+        ("POST", "/orders", "id"): cell(response=13),
+    }
+
+    _promote_fieldset_requests(merged)
+
+    assert merged[("GET", "/orders", "items[*].id")]["request"] == 10
+    assert merged[("POST", "/orders", "id")]["request"] == 0
+
+
+def test_detect_envelope_finds_a_collection_wrapper():
+    paths = {"page", "limit", "items[*].id", "items[*].total", "items[*].sku"}
+    assert detect_envelope(paths) == "items[*]."
+
+
+def test_detect_envelope_ignores_a_minor_nested_array():
+    paths = {"id", "total", "customer.name", "customer.city", "items[*].sku"}
+    assert detect_envelope(paths) == ""
+
+
+def test_detect_envelope_on_empty_input():
+    assert detect_envelope(set()) == ""
+
+
+def test_requested_name_resolves_into_the_envelope():
+    paths = {"items[*].id", "page"}
+    assert resolve_request_target("id", paths, "items[*].") == "items[*].id"
+
+
+def test_requested_name_prefers_a_direct_match():
+    paths = {"id", "items[*].id"}
+    assert resolve_request_target("id", paths, "items[*].") == "id"
+
+
+def test_unknown_requested_name_resolves_to_nothing():
+    assert resolve_request_target("nope", {"items[*].id"}, "items[*].") is None
+
+
+def test_full_sampling_recommendation_does_not_claim_fewer_than_one_use():
+    verdict = evaluate(ev(response_count=40, sample_rate=1.0))
+    assert "fewer than 1" not in verdict.recommendation
+    assert "Every request" in verdict.recommendation
+
+
+def test_route_with_no_field_naming_consumers_cannot_be_judged():
+    verdict = evaluate(ev(response_count=90, naming_consumers=0, route_consumers=3))
+    assert verdict.verdict == INSUFFICIENT
+    assert verdict.safe_to_remove is False
+
+
+def test_partial_observability_lowers_confidence_and_blocks_removal():
+    verdict = evaluate(ev(response_count=90, naming_consumers=1, route_consumers=3))
+    assert verdict.verdict == EXPOSED_ONLY
+    assert verdict.confidence < 0.4
+    assert verdict.safe_to_remove is False
+    assert "2 of 3 consumers never name fields" in verdict.recommendation
+
+
+def test_full_observability_allows_removal():
+    verdict = evaluate(ev(response_count=90, naming_consumers=3, route_consumers=3))
+    assert verdict.safe_to_remove is True
+    assert "never name fields" not in verdict.recommendation

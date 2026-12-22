@@ -1279,3 +1279,76 @@ monitoring tool's credibility rests on never implying evidence it does not
 have. Separating "we looked and saw nothing" from "we cannot look" is the
 difference between a recommendation an engineer can act on and one that will
 eventually cause an outage.
+cd $HOME\apiattic
+$entry = @'
+
+### Task 19 — The verdict engine ✅ 2026-12-22
+
+**Files:** `services/collector/collector/verdict.py`,
+`services/collector/scripts/run_verdicts.py`, `tests/test_verdict.py`.
+
+**Goal:** turn facts into judgements an engineer can act on — keep, remove, or
+not yet known — each carrying the evidence and confidence behind it.
+
+**Verdicts:** `in-use`, `exposed-only`, `dead`, `insufficient-evidence`,
+`unobservable`. `safe_to_remove` is true only for a removal verdict at or above
+0.95 confidence, so anything uncertain fails closed.
+
+**The confidence arithmetic:** with sampling rate p and n requests on a route,
+the chance of noticing a field used on every request is `1 - (1-p)^n`
+(detection power). The smallest usage level that can be ruled out at 99%
+confidence is `ceil(ln(0.01) / ln(1-p))` — 44 uses at p=0.1. Below the
+confidence target, the only honest verdict is insufficient-evidence.
+
+**Three defects found by running it on real data, each fixed:**
+
+1. **First run recommended deleting 82 of 97 fields**, including
+   `items[*].customer.email`. Cause: `/orders` returns an envelope
+   `{page, limit, total, items: [...]}`, so a consumer asking `?fields=id`
+   produces a request signal on the bare path `id` while the real field lives
+   at `items[*].id`. Fixed with envelope detection and request-target
+   resolution.
+2. **The fix silently did nothing.** `_promote_fieldset_requests` grouped by
+   route alone, but field identity everywhere else is `(method, route, path)`.
+   `POST /orders` returns a single order containing a top-level `id`, so every
+   bare name looked like a direct match and promotion never ran. One dropped
+   dimension, no error, wrong results.
+3. **Exposure was still being treated as evidence of non-use.** `partner-acme`
+   takes whole payloads and never names a field, so what it reads is invisible
+   from the server. Verdicts now weight confidence by the share of a route's
+   consumers that use sparse fieldsets; where none do, the verdict is
+   insufficient-evidence rather than a removal recommendation. A further bug
+   here: the naming tally was computed after promotion, which had already
+   copied enveloped consumer counts onto those paths and made a route look
+   fully observable. It is now computed from genuine request signals first.
+
+**Final result on real data (30-day window):**
+`{'insufficient-evidence': 63, 'in-use': 7, 'exposed-only': 26, 'dead': 2,
+'unobservable': 4}` with **2** fields marked safe to remove:
+`GET /orders query.page` (declared, never used) and
+`GET /orders legacy_discount_code` (no observations in the window; traceable to
+leftover manual test traffic).
+
+**Operational note:** a 14-day window now returns all-insufficient, because the
+simulated traffic is older than that. The engine is correct; the data aged out.
+Re-running the simulator or widening the window restores it.
+
+**Known limitations:** route observation count is approximated by the
+most-observed field on the route, and every verdict records that it is an
+approximation. Envelope detection is a heuristic requiring the prefix to cover
+half a route's response paths. Demonstrating a confident `exposed-only`
+recommendation needs a route where every consumer names fields — a simulator
+change, not an engine change.
+
+**Verified:** `pytest -q` → `207 passed` (181 earlier + 26 new).
+
+**Interview talking point:** the first version of this engine would have
+deleted most of the API. Three rounds of running it against real traffic turned
+it into one that makes two recommendations and says "I cannot tell" about a
+hundred others. The hard part of a tool like this is not computing an answer —
+it is knowing which questions the measurement method is not entitled to answer.
+'@
+Add-Content -Path docs\PROJECT_RECORD.md -Value $entry -Encoding utf8
+git add -A
+git commit -m "feat: verdict engine with envelope resolution and observability-weighted confidence"
+git push

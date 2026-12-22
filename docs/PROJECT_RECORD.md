@@ -1402,3 +1402,59 @@ service worked; the body reports what it decided.
 '@
 Add-Content -Path docs\PROJECT_RECORD.md -Value $entry -Encoding utf8
 Select-String -Path docs\PROJECT_RECORD.md -Pattern "^### Task 19|^### Task 20" | ForEach-Object { $_.Line }
+cd $HOME\apiattic
+$entry = @'
+
+### Task 21 — React dashboard ✅ 2026-12-22
+
+**Files:** `apps/dashboard/` — `package.json`, `vite.config.js`, `index.html`,
+`src/main.jsx`, `src/App.jsx`, `src/api.js`, `src/styles.css`;
+`services/collector/collector/main.py` (CORS); two CORS tests in
+`tests/test_api.py`.
+
+**Goal:** make the verdicts readable by a person rather than a terminal.
+
+**What it shows:** stat cards (field count, safe-to-remove count, and a count
+per verdict), filter buttons per verdict, a window selector (7/14/30/90 days),
+and a table of every field with its verdict, confidence and full
+recommendation — including the observability caveat, so the reasoning is
+visible in the product rather than buried in a log.
+
+**Decisions:**
+- Plain JavaScript with React and Vite, no component library and no chart
+  library. Two runtime dependencies keeps the build small and the failure
+  surface narrow. TypeScript would be more typical in industry and is recorded
+  as a deliberate simplification, not an oversight.
+- All HTTP lives in `src/api.js`; no component knows the API exists. Swapping
+  the transport later touches one file.
+- `useEffect` re-fetches when the window or filter changes, with a `cancelled`
+  flag so a slow earlier request cannot overwrite a newer one — a race that
+  silently shows stale data.
+- CORS is restricted to the two local development origins, and a test asserts
+  an unknown origin gets no allow header.
+
+**Known limitation, stated rather than hidden:** the API key is read from
+`.env.local` and ends up in the browser bundle, where anyone can read it.
+Acceptable for local development; **not acceptable deployed**. A production
+dashboard needs a login and a short-lived read-only token issued server-side.
+`.env.local` is gitignored.
+
+**Problems hit:** the collector was repeatedly already bound to port 8000 from
+an earlier run, and the older process predated the CORS middleware, so the
+browser discarded every response while the API itself looked healthy. Resolved
+by killing the process on the port before restarting. Worth remembering: a
+stale server with old code is indistinguishable from a broken new one.
+
+**Verified:** `pytest -q` → `221 passed` (219 earlier + 2 new). Dashboard
+renders live data from the collector at `http://localhost:5173`.
+
+**Interview talking point:** why the recommendation text, not just the verdict,
+is shown in the table. A tool that prints "exposed-only, 0.67" invites blind
+trust; one that prints "1 of 3 consumers never name fields, so their use of it
+cannot be observed" invites a decision. The second is the one an engineer can
+defend to their team.
+'@
+Add-Content -Path docs\PROJECT_RECORD.md -Value $entry -Encoding utf8
+git add -A
+git commit -m "docs: record task 21 completion"
+git push

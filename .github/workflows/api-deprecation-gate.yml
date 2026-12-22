@@ -1,0 +1,30 @@
+name: API deprecation gate
+
+on:
+  pull_request:
+    paths:
+      - "openapi.json"
+      - "action/**"
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the pull request
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Run the APIAttic deprecation gate
+        uses: ./action
+        with:
+          collector-url: ${{ secrets.APIATTIC_COLLECTOR_URL }}
+          api-key: ${{ secrets.APIATTIC_API_KEY }}
+          spec-path: openapi.json
+          base-ref: origin/${{ github.base_ref }}
+          window-days: "30"

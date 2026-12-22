@@ -39,14 +39,8 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements-dev.txt
 
-            - name: Check the database is reachable
-        run: |
-          python - <<'PY'
-          import os, psycopg
-          url = os.environ["DATABASE_URL"].replace("+psycopg", "")
-          with psycopg.connect(url, connect_timeout=15) as conn:
-              print("connected, server version", conn.info.server_version)
-          PY
+      - name: Check the database is reachable
+        run: python -c "import os, psycopg; conn = psycopg.connect(os.environ['DATABASE_URL'].replace('+psycopg', ''), connect_timeout=15); print('connected, server version', conn.info.server_version)"
 
       - name: Show alembic configuration
         working-directory: services/collector
@@ -56,9 +50,7 @@ jobs:
         working-directory: services/collector
         run: |
           set -o pipefail
-          alembic upgrade head 2>&1 | tee /tmp/alembic.log || {
-            echo "::error::alembic failed: $(tail -n 3 /tmp/alembic.log | tr '\n' ' ')"
-            exit 1
-          }
+          alembic upgrade head 2>&1 | tee /tmp/alembic.log || { echo "::error::alembic failed: $(tail -n 3 /tmp/alembic.log | tr '\n' ' ')"; exit 1; }
+
       - name: Run the test suite with coverage
         run: pytest --cov --cov-report=term-missing -q

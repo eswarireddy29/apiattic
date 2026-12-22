@@ -161,3 +161,94 @@ def test_window_days_is_passed_through():
 
     run(old, new, capturing_post, window_days=90)
     assert seen["window_days"] == 90
+
+
+import check_spec  # noqa: E402
+
+
+def write_specs(tmp_path, old_properties, new_properties):
+    old_file = tmp_path / "old.json"
+    new_file = tmp_path / "new.json"
+    old_file.write_text(spec(orders(properties=old_properties)), encoding="utf-8")
+    new_file.write_text(spec(orders(properties=new_properties)), encoding="utf-8")
+    return str(old_file), str(new_file)
+
+
+def test_main_fails_the_build_when_a_removal_is_blocked(tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    monkeypatch.setattr(
+        check_spec, "_http_post", lambda url, key, timeout: blocking_post
+    )
+    old, new = write_specs(tmp_path, {"id": {}, "legacy": {}}, {"id": {}})
+
+    code = check_spec.main(
+        ["--old", old, "--new", new, "--collector-url", "http://x", "--api-key", "k"]
+    )
+
+    assert code == EXIT_BLOCKED
+    assert "Blocked." in capsys.readouterr().out
+
+
+def test_main_warn_mode_reports_without_failing(tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    monkeypatch.setattr(
+        check_spec, "_http_post", lambda url, key, timeout: blocking_post
+    )
+    old, new = write_specs(tmp_path, {"id": {}, "legacy": {}}, {"id": {}})
+
+    code = check_spec.main(
+        [
+            "--old",
+            old,
+            "--new",
+            new,
+            "--collector-url",
+            "http://x",
+            "--api-key",
+            "k",
+            "--mode",
+            "warn",
+        ]
+    )
+
+    output = capsys.readouterr().out
+    assert code == EXIT_OK
+    assert "Blocked." in output
+    assert "mode=warn" in output
+
+
+def test_main_writes_the_github_step_summary(tmp_path, monkeypatch):
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    monkeypatch.setattr(
+        check_spec, "_http_post", lambda url, key, timeout: allowing_post
+    )
+    old, new = write_specs(tmp_path, {"id": {}, "legacy": {}}, {"id": {}})
+
+    check_spec.main(
+        ["--old", old, "--new", new, "--collector-url", "http://x", "--api-key", "k"]
+    )
+
+    assert "Passed." in summary.read_text(encoding="utf-8")
+
+
+def test_main_takes_the_collector_url_and_key_from_the_environment(
+    tmp_path, monkeypatch
+):
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    monkeypatch.setenv("APIATTIC_COLLECTOR_URL", "http://env-collector")
+    monkeypatch.setenv("APIATTIC_API_KEY", "env-key")
+    seen = {}
+
+    def recording_http_post(url, api_key, timeout):
+        seen["url"] = url
+        seen["api_key"] = api_key
+        return allowing_post
+
+    monkeypatch.setattr(check_spec, "_http_post", recording_http_post)
+    old, new = write_specs(tmp_path, {"id": {}, "legacy": {}}, {"id": {}})
+
+    check_spec.main(["--old", old, "--new", new])
+
+    assert seen["url"] == "http://env-collector/v1/check"
+    assert seen["api_key"] == "env-key"

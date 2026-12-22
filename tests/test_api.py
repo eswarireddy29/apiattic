@@ -209,3 +209,25 @@ def test_check_rejects_an_empty_list(api):
     client, key, _ = api
     response = client.post("/v1/check", json={"removed": []}, headers=auth(key))
     assert response.status_code == 422
+
+
+def test_cors_allows_the_dashboard_origin(api):
+    client, key, _ = api
+    response = client.get(
+        "/v1/summary",
+        params={"window_days": 365},
+        headers={**auth(key), "Origin": "http://localhost:5173"},
+    )
+    assert (
+        response.headers.get("access-control-allow-origin") == "http://localhost:5173"
+    )
+
+
+def test_cors_rejects_an_unknown_origin(api):
+    client, key, _ = api
+    response = client.get(
+        "/v1/summary",
+        params={"window_days": 365},
+        headers={**auth(key), "Origin": "http://evil.example"},
+    )
+    assert "access-control-allow-origin" not in response.headers

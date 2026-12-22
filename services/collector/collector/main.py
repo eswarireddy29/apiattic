@@ -5,7 +5,7 @@ import logging
 from fastapi import Depends, FastAPI, Header, HTTPException
 from sqlalchemy import select
 from collections import Counter
-
+from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 from collector.database import SessionLocal
 from collector.ingest import record_batch
@@ -25,6 +25,17 @@ logging.basicConfig(level=logging.INFO, format="%(levelname)s  %(name)s  %(messa
 logger = logging.getLogger("apiattic.collector")
 
 app = FastAPI(title="APIAttic collector", version="0.1.0")
+
+# The dashboard runs on a different port, so the browser treats it as a
+# different origin and will discard responses unless the server allows it.
+# Only the local development origins are listed; a deployment sets its own.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 
 def get_session():

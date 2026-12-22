@@ -84,17 +84,42 @@ def session():
 
 @pytest.fixture
 def observed(session):
-    """A real observed field, so the tests use genuine identifiers."""
+    """An observed field to attach test rows to.
+
+    Uses a real one when the database has traffic in it, and seeds a throwaway
+    project and field when it does not — so these tests run on a fresh CI
+    database rather than skipping there. Either way the transaction is rolled
+    back, so nothing survives the test.
+    """
     from sqlalchemy import select
 
-    from collector.models import Field
+    from collector.models import Field, Project
 
     row = session.execute(
         select(Field.project_id, Field.method, Field.route, Field.path)
     ).first()
-    if row is None:
-        pytest.skip("this database has no observed fields")
-    return row
+    if row is not None:
+        return row
+
+    try:
+        project = Project(name="pytest-fixture-project")
+        session.add(project)
+        session.flush()
+        session.add(
+            Field(
+                project_id=project.id,
+                method="GET",
+                route="/widgets",
+                path="id",
+            )
+        )
+        session.flush()
+    except Exception as exc:
+        pytest.skip(f"could not seed a project: {exc}")
+
+    return SimpleNamespace(
+        project_id=project.id, method="GET", route="/widgets", path="id"
+    )
 
 
 def test_storing_a_specification_records_its_declared_fields(session, observed):

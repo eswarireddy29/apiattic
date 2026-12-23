@@ -52,5 +52,7 @@ jobs:
           set -o pipefail
           alembic upgrade head 2>&1 | tee /tmp/alembic.log || { echo "::error::alembic failed: $(tail -n 3 /tmp/alembic.log | tr '\n' ' ')"; exit 1; }
 
-      - name: Run the test suite with coverage
-        run: pytest --cov --cov-report=term-missing -q
+            - name: Run the test suite with coverage
+        run: |
+          set -o pipefail
+          pytest --cov --cov-report=term-missing -q 2>&1 | tee /tmp/pytest.log || { echo "::error::pytest failed: $(grep -E '^(FAILED|ERROR)' /tmp/pytest.log | head -n 5 | tr '\n' ' | ')"; exit 1; }

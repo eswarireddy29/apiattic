@@ -230,4 +230,4 @@ def test_cors_rejects_an_unknown_origin(api):
         params={"window_days": 365},
         headers={**auth(key), "Origin": "http://evil.example"},
     )
-    assert "access-control-allow-origin" not in response.headers
+    assert "access-control-allow-origin" not in response.head       ers

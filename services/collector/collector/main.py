@@ -37,6 +37,13 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# Imported here, beside the limiter it configures, rather than at the top.
+from collector.ratelimit import RateLimiter  # noqa: E402
+
+# 120 batches a minute per project. An SDK flushing every 5 seconds uses 12,
+# so this leaves wide headroom while stopping a runaway retry loop.
+INGEST_LIMITER = RateLimiter(limit=120, window_seconds=60.0)
+
 
 def get_session():
     """One database session per request, always closed."""
@@ -74,10 +81,21 @@ def health() -> dict:
     return {"status": "ok", "service": "collector"}
 
 
+def enforce_ingest_rate_limit(project_id: int = Depends(authenticate)) -> int:
+    """Reject a project sending batches faster than the limit allows."""
+    if not INGEST_LIMITER.allow(project_id):
+        raise HTTPException(
+            status_code=429,
+            detail="rate limit exceeded",
+            headers={"Retry-After": str(INGEST_LIMITER.retry_after(project_id))},
+        )
+    return project_id
+
+
 @app.post("/v1/ingest", response_model=IngestResult)
 def ingest(
     batch: IngestBatchIn,
-    project_id: int = Depends(authenticate),
+    project_id: int = Depends(enforce_ingest_rate_limit),
     session=Depends(get_session),
 ) -> dict:
     """Receive one batch of usage counts."""

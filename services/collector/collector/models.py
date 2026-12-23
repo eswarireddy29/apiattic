@@ -141,9 +141,15 @@ class UsageBucket(Base):
     bucket_start: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, index=True
     )
-    bucket_size: Mapped[str] = mapped_column(String(8), nullable=False, default="hour")
-    count: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
-    sample_rate: Mapped[float] = mapped_column(Float, nullable=False, default=1.0)
+    bucket_size: Mapped[str] = mapped_column(
+        String(8), nullable=False, default="hour", server_default="'hour'"
+    )
+    count: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, default=0, server_default="0"
+    )
+    sample_rate: Mapped[float] = mapped_column(
+        Float, nullable=False, default=1.0, server_default="1.0"
+    )
     last_seen: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -178,7 +184,9 @@ class SpecVersion(Base):
         ForeignKey("project.id", ondelete="CASCADE"), nullable=False, index=True
     )
     checksum: Mapped[str] = mapped_column(String(64), nullable=False)
-    source: Mapped[str] = mapped_column(String(100), nullable=False, default="manual")
+    source: Mapped[str] = mapped_column(
+        String(100), nullable=False, default="manual", server_default="'manual'"
+    )
     raw: Mapped[str] = mapped_column(Text, nullable=False)
     uploaded_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
@@ -202,7 +210,9 @@ class SpecField(Base):
     method: Mapped[str] = mapped_column(String(10), nullable=False)
     route: Mapped[str] = mapped_column(String(255), nullable=False)
     path: Mapped[str] = mapped_column(String(512), nullable=False)
-    deprecated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    deprecated: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
 
 
 class Verdict(Base):
@@ -215,7 +225,9 @@ class Verdict(Base):
         ForeignKey("field.id", ondelete="CASCADE"), nullable=False, index=True
     )
     verdict: Mapped[str] = mapped_column(String(32), nullable=False)
-    confidence: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    confidence: Mapped[float] = mapped_column(
+        Float, nullable=False, default=0.0, server_default="0.0"
+    )
     evidence: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     computed_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False, index=True

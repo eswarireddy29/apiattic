@@ -1,4 +1,4 @@
-"""Verdict and check API tests. Skip when no database is reachable."""
+﻿"""Verdict and check API tests. Skip when no database is reachable."""
 
 import sys
 import uuid
@@ -230,4 +230,5 @@ def test_cors_rejects_an_unknown_origin(api):
         params={"window_days": 365},
         headers={**auth(key), "Origin": "http://evil.example"},
     )
-    assert "access-control-allow-origin" not in response.head       ers
+    assert "access-control-allow-origin" not in response.headers
+

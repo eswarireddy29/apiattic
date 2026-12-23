@@ -75,8 +75,14 @@ def test_different_clients_are_counted_separately():
 
 
 def test_sampling_is_deterministic_with_a_seeded_rng():
-    first = UsageBuffer(sample_rate=0.5, rng=random.Random(99))
-    second = UsageBuffer(sample_rate=0.5, rng=random.Random(99))
+    # snapshot() records first_seen and last_seen from the clock, so without a
+    # fixed one this compares timestamps and only passes where the clock is
+    # coarse enough that both buffers get the same reading, as on Windows.
+    def frozen():
+        return 1000.0
+
+    first = UsageBuffer(sample_rate=0.5, rng=random.Random(99), clock=frozen)
+    second = UsageBuffer(sample_rate=0.5, rng=random.Random(99), clock=frozen)
     for index in range(40):
         signal = make_signal(f"field_{index % 4}")
         first.record_request([signal])

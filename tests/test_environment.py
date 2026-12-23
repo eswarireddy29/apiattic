@@ -4,7 +4,10 @@ These guard the assumptions every later task depends on: a supported Python
 version and an importable core dependency set.
 """
 
+import os
 import sys
+
+import pytest
 
 
 def test_python_version_is_supported() -> None:
@@ -13,6 +16,10 @@ def test_python_version_is_supported() -> None:
     )
 
 
+@pytest.mark.skipif(
+    os.getenv("CI") == "true",
+    reason="CI installs into the runner's Python, not a virtualenv",
+)
 def test_running_inside_project_virtualenv() -> None:
     assert sys.prefix != sys.base_prefix, (
         "Virtual environment is not active. Run .\\.venv\\Scripts\\Activate.ps1"

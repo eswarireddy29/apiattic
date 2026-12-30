@@ -158,9 +158,11 @@ def main(argv=None) -> int:
     new_text = Path(args.new).read_text(encoding="utf-8")
 
     endpoint = args.collector_url.rstrip("/") + "/v1/check"
-
     if not wait_for_collector(args.collector_url):
-        print("::warning::collector did not answer /health; attempting the check anyway"
+        print(
+            "::warning::collector did not answer /health; attempting the check anyway"
+        )
+
     code, report = run(
         old_text,
         new_text,

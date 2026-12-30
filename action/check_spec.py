@@ -13,6 +13,7 @@ import argparse
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -116,6 +117,30 @@ def _http_post(url: str, api_key: str, timeout: float):
     return send
 
 
+def wait_for_collector(base_url: str, budget: float = 150.0) -> bool:
+    """Wake a collector that free hosting has spun down.
+
+    Render stops a free instance after 15 idle minutes and takes about a
+    minute to start again. Without this, the first check after a quiet period
+    would time out and fail closed on a service that is merely asleep — and a
+    gate that cries wolf is a gate someone disables.
+    """
+    import httpx
+
+    deadline = time.monotonic() + budget
+    while time.monotonic() < deadline:
+        try:
+            if (
+                httpx.get(base_url.rstrip("/") + "/health", timeout=20.0).status_code
+                == 200
+            ):
+                return True
+        except Exception:
+            pass
+        time.sleep(5)
+    return False
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="APIAttic deprecation gate.")
     parser.add_argument("--old", required=True, help="base-branch specification file")
@@ -126,13 +151,16 @@ def main(argv=None) -> int:
     parser.add_argument("--api-key", default=os.getenv("APIATTIC_API_KEY", ""))
     parser.add_argument("--window-days", type=int, default=14)
     parser.add_argument("--mode", choices=["fail", "warn"], default="fail")
-    parser.add_argument("--timeout", type=float, default=15.0)
+    parser.add_argument("--timeout", type=float, default=60.0)
     args = parser.parse_args(argv)
 
     old_text = Path(args.old).read_text(encoding="utf-8")
     new_text = Path(args.new).read_text(encoding="utf-8")
 
     endpoint = args.collector_url.rstrip("/") + "/v1/check"
+
+    if not wait_for_collector(args.collector_url):
+        print("::warning::collector did not answer /health; attempting the check anyway"
     code, report = run(
         old_text,
         new_text,

@@ -252,3 +252,7 @@ def test_main_takes_the_collector_url_and_key_from_the_environment(
 
     assert seen["url"] == "http://env-collector/v1/check"
     assert seen["api_key"] == "env-key"
+
+
+def test_wait_for_collector_gives_up_when_the_budget_is_spent():
+    assert check_spec.wait_for_collector("http://127.0.0.1:1", budget=0.0) is False

@@ -1650,3 +1650,46 @@ when something else has already failed. Revocation matters once a key has
 leaked; a read-only key matters once the bundle has been read; the rate limit
 matters once a client is already misbehaving. None of them prevents the first
 failure, and that is the point — security work is mostly about the second one.
+
+### Task 25 — Measuring SDK overhead ✅ 2026-12-30
+
+**Files:** `benchmarks/overhead_benchmark.py`, `benchmarks/overhead.md`.
+
+**Goal:** replace the claim that monitoring does not hurt the monitored API
+with a measured number.
+
+**Result:** roughly 0.5 ms added per request at 488 bytes and roughly 0.75 ms
+at 5,780 bytes, in-process, median of paired differences over 800 rounds,
+reproduced across two runs.
+
+**The finding worth having:** sample rates of 1.0, 0.1 and 0.0 are
+indistinguishable — they agree to within about 0.1 ms. Recording nothing costs
+what recording everything costs, so the whole overhead is consuming and
+rebuilding the response body; path extraction and buffering are negligible
+beside it. Sampling reduces stored rows and network traffic, not latency. That
+contradicts the intuition the sampling feature was built on, and it means any
+future optimisation must target the body round-trip rather than the sample
+rate.
+
+**Method correction, recorded because it matters more than the numbers:** the
+first version timed each configuration in its own block. Its results were
+unusable — the baseline measured 6.1 ms in one run and 2.9 ms in the next for
+identical code, and sample rate 0.0, which does strictly less work, came out
+slower than 1.0. Between-block machine drift exceeded the effect being
+measured. Rewritten to interleave the configurations round by round and
+compare each against the baseline from its own round, which cancels drift. The
+rewritten benchmark reproduces across runs and never shows a cheaper
+configuration costing more.
+
+**Stated limits:** in-process measurement, so absolute figures are not
+real-world latency and the percentage overhead is meaningless — 0.6 ms is 20%
+of a 3 ms in-process request and about 1% of a 50 ms deployed one. The
+background flush, batch serialisation and concurrent behaviour are not
+measured. One laptop, other software running; the two runs differ by about
+0.15 ms, so one significant figure is all this supports.
+
+**Interview talking point:** the first benchmark gave a clean-looking answer
+that was wrong, and the tell was an impossible ordering — a configuration
+doing less work appearing to cost more. Treating that as a bug in the
+measurement rather than a quirk in the data is what produced the real finding,
+which was the opposite of what the sampling design assumed.

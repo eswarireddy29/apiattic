@@ -81,7 +81,24 @@ def health() -> dict:
     return {"status": "ok", "service": "collector"}
 
 
-def enforce_ingest_rate_limit(project_id: int = Depends(authenticate)) -> int:
+def require_write_access(
+    x_api_key: str | None = Header(default=None),
+    session=Depends(get_session),
+) -> int:
+    """Authenticate, then refuse a key that was issued for reading only."""
+    project_id = authenticate(x_api_key=x_api_key, session=session)
+    read_only = session.execute(
+        select(ApiKey.read_only).where(
+            ApiKey.key_hash == hash_api_key(x_api_key or ""),
+            ApiKey.revoked_at.is_(None),
+        )
+    ).scalar()
+    if read_only:
+        raise HTTPException(status_code=403, detail="this key is read-only")
+    return project_id
+
+
+def enforce_ingest_rate_limit(project_id: int = Depends(require_write_access)) -> int:
     """Reject a project sending batches faster than the limit allows."""
     if not INGEST_LIMITER.allow(project_id):
         raise HTTPException(

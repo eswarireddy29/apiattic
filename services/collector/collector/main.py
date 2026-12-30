@@ -26,12 +26,23 @@ logger = logging.getLogger("apiattic.collector")
 
 app = FastAPI(title="APIAttic collector", version="0.1.0")
 
+
 # The dashboard runs on a different port, so the browser treats it as a
 # different origin and will discard responses unless the server allows it.
-# Only the local development origins are listed; a deployment sets its own.
+# Local development origins by default; a deployment sets APIATTIC_CORS_ORIGINS
+# to a comma-separated list.
+def _cors_origins() -> list[str]:
+    import os
+
+    configured = os.getenv("APIATTIC_CORS_ORIGINS", "")
+    if configured.strip():
+        return [origin.strip() for origin in configured.split(",") if origin.strip()]
+    return ["http://localhost:5173", "http://127.0.0.1:5173"]
+
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+    allow_origins=_cors_origins(),
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],

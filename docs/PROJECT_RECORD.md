@@ -1575,3 +1575,78 @@ two bugs invisible locally — a migration that could never have been applied by
 anyone else, and a test whose success depended on the granularity of the
 Windows clock. Both had been in the repository for weeks, both were silent, and
 no amount of local testing would have found either.
+
+### Task 24 — Security and tenancy ✅ 2026-12-30
+
+**Files:** migrations `b7f3c21a9e04_server_side_defaults.py` and
+`c4a8e51d2b37_read_only_keys.py`; `collector/ratelimit.py`;
+`collector/models.py`, `collector/main.py`;
+`scripts/revoke_key.py`, `scripts/issue_key.py`;
+`tests/test_defaults.py`, `tests/test_revocation.py`,
+`tests/test_ratelimit.py`, `tests/test_readonly.py`;
+`tests/conftest.py` gained the shared rolled-back database fixtures.
+
+#### Part 1 — data integrity and key revocation
+
+Six columns had Python-side defaults only (`spec_field.deprecated`,
+`usage_bucket.bucket_size/count/sample_rate`, `spec_version.source`,
+`verdict.confidence`). Any write that bypassed the ORM hit a NOT NULL
+violation — the gap first seen in Task 13, where the test was changed instead
+of the schema. A migration adds real database defaults, the models mirror them,
+and six tests read `information_schema` to confirm the database itself would
+supply the value.
+
+Revocation already worked: `authenticate` filtered on `revoked_at IS NULL`.
+What was missing was a way to use it and any proof it worked. `revoke_key.py`
+lists and revokes keys, setting `revoked_at` rather than deleting the row so
+the audit trail survives. Three tests cover a valid key, a revoked key and an
+unknown key. Key id 12, a stray credential from the 7 December setup, was
+revoked live on 23 December; the dashboard, on key 13, was unaffected.
+
+#### Part 2 — rate limiting
+
+A per-project fixed-window limiter, 120 ingest batches a minute. An SDK
+flushing every five seconds uses twelve, so a normal client never notices while
+a runaway retry loop is stopped. Over the limit returns 429 with `Retry-After`.
+The clock is injectable, so nine tests run without sleeping, and one of them
+exercises the FastAPI dependency rather than only the limiter class. Expired
+windows are pruned so the dictionary cannot grow without bound.
+
+**Limitation, stated plainly:** the counters live in one process's memory. With
+several workers each keeps its own, so the effective limit multiplies by the
+worker count. The standard remedy is a shared store such as Redis, which this
+project does not have because it must cost nothing to run. For the
+single-instance deployment this project targets, the limit is exact.
+
+Only ingest is limited. The read endpoints are polled by the dashboard and
+cannot fill the database.
+
+#### Part 3 — read-only keys
+
+The dashboard's key is compiled into the browser bundle by Vite, where anyone
+can read it — and it could write. A `read_only` column on `api_key`, a
+`require_write_access` dependency, and `issue_key.py --read-only` fix the
+blast radius: a leaked dashboard key can now only read. Verified live — the
+read-only key returns 403 on `/v1/ingest` while the dashboard continues to
+render.
+
+**Limitation, stated plainly:** the key is still exposed in the bundle. This
+reduces what a leak costs; it does not prevent the leak. A real fix needs a
+login and a short-lived token issued per session, which is out of scope for a
+project with no user accounts.
+
+**Verified:** `pytest -q` → `273 passed` (260 → 269 → 273). Migrations apply
+cleanly to an empty database in CI. GitHub Actions green on the part 1 and
+part 2 commits.
+
+**Problems hit:** `issue_key.py` ran and printed nothing, with no error. The
+paste had dropped the final `if __name__ == "__main__": main()`, so Python
+defined the function and exited successfully. A script that silently does
+nothing is harder to diagnose than one that crashes — the exit code said
+success and the database was untouched.
+
+**Interview talking point:** three of these four changes narrow what goes wrong
+when something else has already failed. Revocation matters once a key has
+leaked; a read-only key matters once the bundle has been read; the rate limit
+matters once a client is already misbehaving. None of them prevents the first
+failure, and that is the point — security work is mostly about the second one.
